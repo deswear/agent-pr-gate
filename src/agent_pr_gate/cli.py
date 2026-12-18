@@ -275,5 +275,3 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             sys.stdout.write(_render_text_summary(result))
 
         return 0 if result.approved else 1
-
-    return 2

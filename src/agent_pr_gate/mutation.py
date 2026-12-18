@@ -107,8 +107,7 @@ def run_mutation_check(
             line = lines[idx]
             if mutants_tested >= max_mutants or file_mutants >= target_cap:
                 break
-            elapsed = time.monotonic() - t0
-            if elapsed >= time_budget_s or (mutants_killed >= 2 and elapsed >= 25.0):
+            if (time.monotonic() - t0) >= time_budget_s:
                 budget_stopped = True
                 break
             stripped = line.lstrip()
@@ -148,6 +147,8 @@ def run_mutation_check(
                     file_entry["survived"] += 1
                     file_entry["survived_lines"].append(idx + 1)
                 break
+        if budget_stopped:
+            break
 
     return {
         "targets_scanned": len(files),

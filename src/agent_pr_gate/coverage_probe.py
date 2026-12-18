@@ -192,7 +192,7 @@ def run_python_changed_line_coverage(
         if uncov_here:
             uncovered_by_file[rel] = uncov_here
 
-    ratio = round(covered_lines / total_lines, 4) if total_lines > 0 else 1.0
+    ratio = round(covered_lines / total_lines, 4)
     return {
         "status": "ok",
         "measured": True,

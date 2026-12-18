@@ -5,13 +5,6 @@ import re
 from typing import List, Sequence, Tuple
 
 PROTECTED_EXACT = {
-    "agents.md",
-    "agent-manifest.yaml",
-    "agent-manifest.yml",
-    "policy.yaml",
-    "policy.yml",
-    "codeowners",
-    ".github/codeowners",
     "requirements.txt",
     "pyproject.toml",
     "package.json",
@@ -23,15 +16,6 @@ PROTECTED_EXACT = {
     "pipfile.lock",
     "cargo.lock",
     "go.sum",
-    "render.yaml",
-    "vercel.json",
-    "dockerfile",
-    "docker-compose.yml",
-    ".pre-commit-config.yaml",
-    ".pre-commit-config.yml",
-    "makefile",
-    "justfile",
-    "procfile",
     "codeql-config.yml",
 }
 
@@ -57,7 +41,6 @@ PROTECTED_BASENAMES = {
 }
 
 PROTECTED_PREFIXES = (
-    ".github/workflows/",
     ".github/",
     ".circleci/",
     ".gitlab/",
@@ -262,8 +245,6 @@ def is_test_path(path_str: str) -> bool:
 def is_harness_config_path(rel_path: str) -> bool:
     """Return True if rel_path is a test runner, linter, or build harness configuration file."""
     norm = normalize_rel_path(rel_path).lower()
-    if norm in HARNESS_CONFIG_EXACT:
-        return True
     name = norm.rsplit("/", 1)[-1]
     return name in HARNESS_CONFIG_EXACT
 

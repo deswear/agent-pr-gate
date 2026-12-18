@@ -128,17 +128,6 @@ def clone_isolated_repo(repo: Path, checkout_dir: Path, base_sha: str, head_sha:
         capture_output=True,
         text=True,
     )
-    orig_remote = subprocess.run(
-        ["git", "-C", str(repo), "remote", "get-url", "origin"],
-        capture_output=True,
-        text=True,
-    )
-    if orig_remote.returncode == 0 and orig_remote.stdout.strip():
-        subprocess.run(
-            ["git", "-C", str(checkout_dir), "remote", "set-url", "origin", orig_remote.stdout.strip()],
-            capture_output=True,
-            text=True,
-        )
     _ensure_commit_present(repo, checkout_dir, base_sha)
     _ensure_commit_present(repo, checkout_dir, head_sha)
 
