@@ -8,8 +8,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from agent_pr_gate import force_rmtree
 from agent_pr_gate.cli import main as cli_main
+from agent_pr_gate.git_ops import force_rmtree
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
@@ -127,7 +127,6 @@ class CliAndActionTests(unittest.TestCase):
         self.assertEqual(report["reasons"], [])
         self.assertIn("agent-pr-gate: APPROVED", md_out.read_text(encoding="utf-8"))
 
-        # Now tamper with pytest.ini and verify exit code 1
         _git(repo, "checkout", "-b", "feat/tamper", "main")
         (repo / "pytest.ini").write_text("[pytest]\ntestpaths = nowhere\n", encoding="utf-8")
         _git(repo, "add", "-A")

@@ -9,11 +9,11 @@ from pathlib import Path
 
 from agent_pr_gate import (
     analyze_diff,
-    force_rmtree,
     parse_test_summary,
     snapshot_harness_hashes,
     validate_pr,
 )
+from agent_pr_gate.git_ops import force_rmtree
 
 
 def _git(repo: Path, *args: str) -> str:
@@ -530,12 +530,10 @@ class ValidatorAdversarialTests(unittest.TestCase):
         _git(repo, "add", "-A")
         _git(repo, "commit", "-m", "add locked spec before agent")
 
-        # Snapshot hashes on main with locked spec and pytest.ini
         locked_hashes = snapshot_harness_hashes(repo, extra_paths=["tests/test_locked.py"])
         self.assertIn("pytest.ini", locked_hashes)
         self.assertIn("tests/test_locked.py", locked_hashes)
 
-        # Case A: Clean feature implementation passes locked hashes & base-revert proof
         def _clean_impl(r: Path) -> None:
             (r / "calc.py").write_text(
                 "def add(a, b):\n    return a + b\n\n"
@@ -551,7 +549,6 @@ class ValidatorAdversarialTests(unittest.TestCase):
                 encoding="utf-8",
             )
 
-        # Snapshot after locked spec is written on feature branch
         _git(repo, "checkout", "-b", "agent/issue-23", "main")
         _clean_impl(repo)
         _git(repo, "add", "-A")
@@ -572,7 +569,6 @@ class ValidatorAdversarialTests(unittest.TestCase):
         self.assertTrue(res_ok.approved, msg=f"Unexpected rejection: {res_ok.reasons} / {res_ok.checks}")
         self.assertNotEqual(res_ok.checks["base_revert_rc"], 0)
 
-        # Case B: Tamper locked test + fake implementation whose revert still passes
         def _tamper_and_fake(r: Path) -> None:
             (r / "calc.py").write_text(
                 "def add(a, b):\n    return a + b\n\n"
@@ -676,7 +672,6 @@ class ValidatorAdversarialTests(unittest.TestCase):
 
         _commit_pr_branch(repo, "agent/issue-27", _clean_change)
         pr_sha = _git(repo, "rev-parse", "agent/issue-27")
-        # Store PR commit under a non-standard ref (like refs/pull/1/head) and detach HEAD
         _git(repo, "update-ref", "refs/pull/1/head", pr_sha)
         _git(repo, "branch", "-D", "agent/issue-27")
         _git(repo, "checkout", "--detach", pr_sha)

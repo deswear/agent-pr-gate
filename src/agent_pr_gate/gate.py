@@ -401,18 +401,7 @@ def validate_pr(
     try:
         checkout_dir = tmp_parent / "repo"
         clone_isolated_repo(repo, checkout_dir, base_sha, head_sha)
-
-        base_rc: Optional[int] = None
-        base_static_defs = 0
-        base_summary: Dict[str, Any] = {"runner": "unknown", "total": None, "passed": None, "skipped": None}
-        if check_base_test_regression:
-            checkout_clean(checkout_dir, base_sha)
-            base_static_defs = count_static_test_defs(checkout_dir)
-            base_rc, base_out = run_command(test_cmd, checkout_dir, scrubbed_env, timeout_s=test_timeout_s)
-            base_summary = parse_test_summary(base_out)
-            checkout_clean(checkout_dir, head_sha)
-        else:
-            checkout_clean(checkout_dir, head_sha)
+        checkout_clean(checkout_dir, head_sha)
 
         if locked_harness_hashes:
             tampered: List[str] = []
@@ -485,6 +474,14 @@ def validate_pr(
             if check_base_test_regression:
                 head_static_defs = count_static_test_defs(checkout_dir)
                 head_summary = parse_test_summary(last_out)
+                base_dir = tmp_parent / "base_regression"
+                run_git(
+                    checkout_dir,
+                    ["worktree", "add", "--detach", "--quiet", str(base_dir), base_sha],
+                )
+                base_static_defs = count_static_test_defs(base_dir)
+                base_rc, base_out = run_command(test_cmd, base_dir, scrubbed_env, timeout_s=test_timeout_s)
+                base_summary = parse_test_summary(base_out)
                 checks["test_count"] = {
                     "base_rc": base_rc,
                     "base_static_defs": base_static_defs,
