@@ -69,6 +69,7 @@ class DecisionTests(unittest.TestCase):
 
     def test_change_the_gate_cannot_measure_goes_to_a_person(self) -> None:
         for files, options in (
+            ({"ci.yml": "retries: 3\nstrict: true\n"}, {"mutation_targets": ["calc.py"]}),
             ({"app.js": "let a = 2;\n"}, {"mutation_targets": ["calc.py"]}),
             ({"calc.py": SOURCE.replace("x * 2", "2 * x"), "app.js": "let a = 3;\n"}, {}),
             ({"calc.py": SOURCE.replace("x * 2", "x + x")}, {"enable_mutation": False}),
@@ -83,6 +84,10 @@ class DecisionTests(unittest.TestCase):
         res = self._validate({"labels.py": "import os\n" + untested})
         self.assertEqual((res.verdict, res.reasons), ("needs_review", []))
         self.assertEqual(res.review_reasons, ["mutation_inconclusive", "missing_companion_test"])
+
+    def test_config_only_change_is_not_blamed_for_surviving_mutants(self) -> None:
+        res = self._validate({"ci.yml": "retries: 3\nstrict: true\n"})
+        self.assertEqual((res.verdict, res.reasons), ("needs_review", []), res.checks.get("mutation"))
 
     def test_feature_mode_still_requires_a_new_test(self) -> None:
         res = self._validate({"calc.py": SOURCE.replace("x * 2", "2 * x")}, mode="feature_tdd")

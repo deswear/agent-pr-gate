@@ -11,7 +11,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from .companion import needs_companion_test
 from .coverage_probe import run_python_changed_line_coverage
-from .decisions import NEEDS_REVIEW, REJECTED, explain_diff_size, explain_missing_test
+from .decisions import CODE_SUFFIXES, NEEDS_REVIEW, REJECTED, explain_diff_size, explain_missing_test
 from .git_ops import (
     checkout_clean,
     clone_isolated_repo,
@@ -655,9 +655,10 @@ def validate_pr(
 
             if enable_mutation and mode in ("test_only", "scoped_bugfix", "feature_tdd", "product_feature"):
                 eff_targets = mutation_targets
+                only_config_changed = False
                 if not eff_targets and mode in ("scoped_bugfix", "feature_tdd", "product_feature") and changed_source_files:
-                    code_exts = {".py", ".js", ".mjs", ".ts", ".gd"}
-                    code_changed = [p for p in dict.fromkeys(changed_source_files) if Path(p).suffix.lower() in code_exts]
+                    code_changed = [p for p in dict.fromkeys(changed_source_files) if Path(p).suffix.lower() in CODE_SUFFIXES]
+                    only_config_changed = not code_changed
                     eff_targets = code_changed or list(dict.fromkeys(changed_source_files))
                 mut = run_mutation_check(
                     checkout_dir,
@@ -673,8 +674,8 @@ def validate_pr(
                 )
                 checks["mutation"] = mut
                 no_mutant_on_change = bool(eff_targets) and mut["changed_line_mutants_tested"] == 0
-                if mode == "scoped_bugfix" and no_mutant_on_change and mut["mutants_killed"] == 0:
-                    # Survivors elsewhere say the file was weakly tested before, not that this change is bad.
+                if mode == "scoped_bugfix" and (no_mutant_on_change or only_config_changed) and mut["mutants_killed"] == 0:
+                    # Survivors outside the change, or in CI and config files, say nothing about the change itself.
                     review_reasons.append("mutation_inconclusive")
                 elif mut["mutants_tested"] == 0 or mut["mutants_killed"] == 0:
                     reasons.append("mutation_not_killed")
