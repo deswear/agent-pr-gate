@@ -462,17 +462,20 @@ def validate_pr(
                 norm = normalize_rel_path(rel)
                 p_locked = checkout_dir / norm
                 head_hash = _hash_against_lock(p_locked.read_bytes() if p_locked.is_file() else None, expected_sha)
+                head_matches = head_hash == expected_sha
                 base_hash = _hash_against_lock(read_blob(repo, base_sha, norm), expected_sha)
-                if head_hash != expected_sha:
+                if not head_matches:
                     tampered.append(rel)
-                if head_hash != expected_sha or base_hash != expected_sha:
+                    # Report the committed bytes, so autocrlf checkouts show the same hash on every OS.
+                    head_hash = _hash_against_lock(read_blob(repo, head_sha, norm), expected_sha)
+                if not head_matches or base_hash != expected_sha:
                     locked_changes.append(
                         {
                             "path": rel,
                             "base_sha256": base_hash,
                             "head_sha256": head_hash,
                             "locked_sha256": expected_sha,
-                            "head_matches_lock": head_hash == expected_sha,
+                            "head_matches_lock": head_matches,
                             "diff_command": shlex.join(["git", "diff", base_sha, head_sha, "--", norm]),
                         }
                     )
