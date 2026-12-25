@@ -6,6 +6,7 @@ import io
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -15,6 +16,7 @@ from pathlib import Path
 
 from agent_pr_gate import force_rmtree, snapshot_harness_hashes, validate_pr, verify_report
 from agent_pr_gate.cli import main as cli_main
+from agent_pr_gate.cli import render_markdown_summary
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 LOCK = "locked-hashes.json"
@@ -126,6 +128,47 @@ class ReceiptAndTrustedLockTests(unittest.TestCase):
         self._commit({SPEC: TESTS.replace("40", "60").replace("price(1), 2", "price(2), 3")})
         res = self._validate("main", "fix", locked_hashes_file=self.repo / LOCK)
         self.assertIn("locked_harness_tampered", res.reasons)
+
+    def test_report_shows_old_and_new_hashes_and_the_diff_of_locked_files(self) -> None:
+        base = self._commit_lock_to_base()
+        _git(self.repo, "checkout", "-b", "fix")
+        self._commit(self._fix())
+        old, new = self.lock[SPEC], json.loads(self._relocked())[SPEC]
+
+        before = self._validate(base, "fix", locked_hashes_file=self.repo / LOCK)
+        self.assertIn("locked_harness_tampered", before.reasons)
+        (change,) = before.checks["locked_file_changes"]
+        self.assertEqual((change["base_sha256"], change["head_sha256"], change["locked_sha256"]), (old, new, old))
+        self.assertFalse(change["head_matches_lock"])
+
+        relocked = self._relocked()
+        _git(self.repo, "checkout", "main")
+        self._commit({LOCK: relocked})
+        _git(self.repo, "checkout", "fix")
+        _git(self.repo, "merge", "--no-edit", "main")
+        after = self._validate("main", "fix", locked_hashes_file=self.repo / LOCK)
+        self.assertTrue(after.approved, after.reasons)
+        (change,) = after.checks["locked_file_changes"]
+        self.assertEqual((change["base_sha256"], change["head_sha256"], change["locked_sha256"]), (old, new, new))
+        self.assertTrue(change["head_matches_lock"])
+
+        shown = _git(self.repo, *shlex.split(change["diff_command"])[1:])
+        self.assertIn("+        self.assertEqual(price(20), 60)", shown)
+        self.assertNotIn("x * 3", shown)
+        summary = render_markdown_summary(after)
+        for text in (SPEC, old, new, change["diff_command"]):
+            self.assertIn(text, summary)
+
+    def test_deleted_locked_file_is_shown_and_unchanged_ones_are_not(self) -> None:
+        base = self._commit_lock_to_base()
+        head = self._commit({"calc.py": SOURCE.replace("x * 2", "x + x")})
+        res = self._validate(base, head, locked_hashes_file=self.repo / LOCK, enable_mutation=False)
+        self.assertNotIn("locked_file_changes", res.checks)
+        (self.repo / SPEC).unlink()
+        head = self._commit({})
+        res = self._validate(base, head, locked_hashes_file=self.repo / LOCK, enable_mutation=False)
+        self.assertIsNone(res.checks["locked_file_changes"][0]["head_sha256"])
+        self.assertIn("missing", render_markdown_summary(res))
 
     def test_lock_made_with_other_line_endings_still_matches(self) -> None:
         self._commit(self._fix())

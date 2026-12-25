@@ -55,6 +55,8 @@ Sometimes a locked assertion is out of date and has to change with the fix. The 
 
 If the PR changes the test again after that, the hashes no longer match and it is rejected.
 
+Before and after the re-lock, the report lists each locked file that changed with its old (base), new (head) and locked SHA-256, plus the `git diff` command that shows the change (`checks.locked_file_changes`). A hash only says that a file changed, so read the diff before you re-lock.
+
 ### 2. Validate a PR or branch
 
 ```bash

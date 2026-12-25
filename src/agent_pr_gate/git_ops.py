@@ -40,6 +40,12 @@ def run_git(repo_path: Path, args: Sequence[str]) -> str:
     return proc.stdout
 
 
+def read_blob(repo_path: Path, commit: str, rel: str) -> Optional[bytes]:
+    """Return a file's raw bytes at a commit, or None when it does not exist there."""
+    proc = subprocess.run(["git", "-C", str(repo_path), "cat-file", "blob", f"{commit}:{rel}"], capture_output=True)
+    return proc.stdout if proc.returncode == 0 else None
+
+
 def parse_name_status(raw: str) -> List[Tuple[str, str, Optional[str]]]:
     """Parse `git diff --name-status` output into (status, path_a, path_b) tuples."""
     items: List[Tuple[str, str, Optional[str]]] = []

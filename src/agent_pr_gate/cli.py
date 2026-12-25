@@ -4,12 +4,16 @@ import argparse
 import json
 import sys
 from pathlib import Path
-from typing import List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from .gate import VALID_MODES, ValidationResult, snapshot_harness_hashes, validate_pr
 from .receipt import load_trusted_locked_hashes, locked_hashes_digest, resolve_commit, verify_report
 
 __version__ = "0.2.0"
+
+
+def _locked_change_status(change: Dict[str, Any]) -> str:
+    return "matches the lock" if change["head_matches_lock"] else "does not match the lock"
 
 
 def render_markdown_summary(result: ValidationResult) -> str:
@@ -59,6 +63,18 @@ def render_markdown_summary(result: ValidationResult) -> str:
             f"(changed-line `{mut.get('changed_line_mutants_killed', 0)}/{mut.get('changed_line_mutants_tested', 0)}`)"
         )
 
+    changes = result.checks.get("locked_file_changes")
+    if changes:
+        lines += ["", "### Locked files that changed", ""]
+        for change in changes:
+            lines += [
+                f"- `{change['path']}` ({_locked_change_status(change)})",
+                f"  - Old (base): `{change['base_sha256'] or 'missing'}`",
+                f"  - New (head): `{change['head_sha256'] or 'missing'}`",
+                f"  - Locked: `{change['locked_sha256']}`",
+                f"  - Diff: `{change['diff_command']}`",
+            ]
+
     return "\n".join(lines) + "\n"
 
 
@@ -69,6 +85,10 @@ def _render_text_summary(result: ValidationResult) -> str:
         parts.append("reasons: " + ", ".join(result.reasons))
     if "flaky_runs" in result.checks:
         parts.append(f"flaky_runs: {result.checks['flaky_runs']}")
+    for change in result.checks.get("locked_file_changes", []):
+        old, new = (change[key][:12] if change[key] else "missing" for key in ("base_sha256", "head_sha256"))
+        parts.append(f"locked file: {change['path']} {old} -> {new} ({_locked_change_status(change)})")
+        parts.append(f"  {change['diff_command']}")
     cov = result.checks.get("changed_line_coverage")
     if isinstance(cov, dict) and cov.get("measured"):
         parts.append(

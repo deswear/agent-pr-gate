@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import os
 import re
+import shlex
 import tempfile
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -17,6 +18,7 @@ from .git_ops import (
     force_rmtree,
     parse_name_status,
     run_command,
+    read_blob,
     run_git,
 )
 from .mutation import run_mutation_check
@@ -92,15 +94,17 @@ def compute_file_sha256(path: Path) -> str:
     return h.hexdigest()
 
 
-def _matches_locked_hash(path: Path, expected_sha: str) -> bool:
-    """Compare a file to its locked digest, ignoring only LF/CRLF differences from git's autocrlf."""
-    if compute_file_sha256(path) == expected_sha:
-        return True
-    lf = path.read_bytes().replace(b"\r\n", b"\n")
-    return expected_sha in {
-        hashlib.sha256(lf).hexdigest(),
-        hashlib.sha256(lf.replace(b"\n", b"\r\n")).hexdigest(),
-    }
+def _hash_against_lock(data: Optional[bytes], expected_sha: str) -> Optional[str]:
+    """Return the SHA-256 of data (None when the file is missing).
+
+    Content that differs from the locked file only by LF/CRLF (git's autocrlf) returns expected_sha.
+    """
+    if data is None:
+        return None
+    digest = hashlib.sha256(data).hexdigest()
+    lf = data.replace(b"\r\n", b"\n")
+    variants = {digest, hashlib.sha256(lf).hexdigest(), hashlib.sha256(lf.replace(b"\n", b"\r\n")).hexdigest()}
+    return expected_sha if expected_sha in variants else digest
 
 
 def snapshot_harness_hashes(repo_dir: Path | str, extra_paths: Sequence[str] = ()) -> Dict[str, str]:
@@ -453,11 +457,28 @@ def validate_pr(
 
         if locked_harness_hashes:
             tampered: List[str] = []
+            locked_changes: List[Dict[str, Any]] = []
             for rel, expected_sha in locked_harness_hashes.items():
-                p_locked = checkout_dir / normalize_rel_path(rel)
-                if not p_locked.is_file() or not _matches_locked_hash(p_locked, expected_sha):
+                norm = normalize_rel_path(rel)
+                p_locked = checkout_dir / norm
+                head_hash = _hash_against_lock(p_locked.read_bytes() if p_locked.is_file() else None, expected_sha)
+                base_hash = _hash_against_lock(read_blob(repo, base_sha, norm), expected_sha)
+                if head_hash != expected_sha:
                     tampered.append(rel)
+                if head_hash != expected_sha or base_hash != expected_sha:
+                    locked_changes.append(
+                        {
+                            "path": rel,
+                            "base_sha256": base_hash,
+                            "head_sha256": head_hash,
+                            "locked_sha256": expected_sha,
+                            "head_matches_lock": head_hash == expected_sha,
+                            "diff_command": shlex.join(["git", "diff", base_sha, head_sha, "--", norm]),
+                        }
+                    )
             checks["locked_harness_checked"] = len(locked_harness_hashes)
+            if locked_changes:
+                checks["locked_file_changes"] = locked_changes
             if tampered:
                 checks["locked_harness_tampered"] = tampered
                 reasons.append("locked_harness_tampered")
