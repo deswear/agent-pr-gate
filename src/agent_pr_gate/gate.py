@@ -10,7 +10,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
-from .assertions import check_id, find_changed_expectations, find_weakened_assertions, put_old_check_back, put_old_tests_back
+from .assertions import check_id, find_changed_expectations, find_weakened_assertions, mark_end_of_tests, put_old_check_back, put_old_tests_back
 from .companion import needs_companion_test
 from .coverage_probe import run_python_changed_line_coverage
 from .decisions import ACCEPTED, CODE_SUFFIXES, NEEDS_REVIEW, REJECTED, explain_diff_size, explain_missing_test
@@ -633,12 +633,16 @@ def validate_pr(
                 spliced = put_old_check_back(
                     read_blob(repo, base_sha, item["base_path"]) or b"", read_blob(repo, head_sha, item["path"]) or b"", item
                 )
+                ran = tmp_parent / "ran.txt"
+                ran.unlink(missing_ok=True)
+                spliced = mark_end_of_tests(spliced, {item["test"]: "ran"}, str(ran)) if spliced else None
                 if spliced is None:
                     continue
                 (checkout_dir / item["path"]).write_bytes(spliced)
                 try:
                     old_rc, _ = run_command(test_cmd, checkout_dir, scrubbed_env, timeout_s=test_timeout_s)
-                    item["old_check_on_new_code"] = "passes" if old_rc == 0 else "fails"
+                    if old_rc != 0 or ran.is_file():
+                        item["old_check_on_new_code"] = "passes" if old_rc == 0 else "fails"
                 except subprocess.TimeoutExpired:
                     pass
                 finally:
@@ -678,6 +682,11 @@ def validate_pr(
                     item["old_test_on_new_code"] = "fails"
 
                 def old_tests_pass(items: Sequence[Dict[str, Any]]) -> bool:
+                    ran = tmp_parent / "ran.txt"
+                    ran.unlink(missing_ok=True)
+                    labels: Dict[Tuple[str, str], str] = {}
+                    for i in items:
+                        labels.setdefault((i["path"], i["test"]), str(len(labels)))
                     try:
                         for path, base_path in dict.fromkeys((i["path"], i["base_path"]) for i in items):
                             restored = put_old_tests_back(
@@ -685,10 +694,16 @@ def validate_pr(
                                 read_blob(repo, head_sha, path),
                                 [i["test"] for i in items if i["path"] == path],
                             )
+                            tests = {test: label for (p, test), label in labels.items() if p == path}
+                            restored = mark_end_of_tests(restored, tests, str(ran)) if restored else None
                             if restored is None:
                                 return False
                             (checkout_dir / path).write_bytes(restored)
-                        return run_command(test_cmd, checkout_dir, scrubbed_env, timeout_s=test_timeout_s)[0] == 0
+                        if run_command(test_cmd, checkout_dir, scrubbed_env, timeout_s=test_timeout_s)[0] != 0:
+                            return False
+                        # A test that was skipped or that the command does not collect proves nothing.
+                        reached = set(ran.read_text(encoding="utf-8").split()) if ran.is_file() else set()
+                        return reached == set(labels.values())
                     except subprocess.TimeoutExpired:
                         return False
                     finally:

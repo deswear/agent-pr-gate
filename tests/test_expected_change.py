@@ -122,6 +122,21 @@ class ExpectedChangeTests(unittest.TestCase):
         self.assertTrue(still_checked(test, "test_a", "(1, 7)"))
         self.assertFalse(still_checked(test, "test_a", "(2, 8)"))
 
+    def test_old_test_that_does_not_run_proves_nothing(self) -> None:
+        source = "def total(n):\n    return 2 + n\n"
+        skipped = TESTS.replace("import unittest\n", "import os\nimport unittest\n").replace(
+            f"        {OLD}", f"        if not os.environ.get('NEVER_SET'):\n            self.skipTest('no')\n        {OLD}"
+        )
+        for spec, text in ((SPEC, skipped), ("other/test_calc.py", TESTS)):
+            _git(self.repo, "checkout", "-q", self.base)
+            self.base = self._commit({spec: text, "tests/test_more.py": TESTS.replace("CalcTests", "More")})
+            for new, field in (("self.assertEqual(total(3), 5)", "changed_expectations"), ("self.assertTrue(total(5))", "weakened_assertions")):
+                _git(self.repo, "checkout", "-q", self.base)
+                head = self._commit({"calc.py": source, spec: text.replace(OLD, new)})
+                res = self._validate(head, task_file=self.task)
+                item = res.checks[field][0]
+                self.assertNotEqual(item.get("old_test_on_new_code", item.get("old_check_on_new_code")), "passes", (spec, new))
+
     def test_hidden_new_result_is_still_found(self) -> None:
         head = self._pr(CHANGED, "eight = total(5)\n        self.assertEqual(eight, 8)")
         res = self._validate(head, task_file=self.task)

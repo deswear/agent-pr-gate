@@ -134,6 +134,7 @@ What this does not catch:
 - Sensitive paths are found by file name, not by what the code does.
 - The rehearsal reverts the PR right after the merge. Later commits on the same lines can still block a revert.
 - A strict check that is replaced by an equally strict but unrelated one passes when the old test still passes.
+- An old test that the test command does not run, or that is skipped, counts as failed.
 - An old test that fails because a function it uses was renamed looks the same as a new result. The agent is asked for the old check, and after 3 requests the PR is rejected.
 - Expected values in constants, fixtures or data files are not compared, only those in the test function and its `parametrize` rows.
 

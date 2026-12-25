@@ -313,6 +313,25 @@ def put_old_tests_back(base: Optional[bytes], head: Optional[bytes], tests: Sequ
     return head
 
 
+def mark_end_of_tests(source: bytes, tests: Mapping[str, str], marker: str) -> Optional[bytes]:
+    """Make each test write its label to the file `marker` when it reaches its end, so a test that never ran shows."""
+    try:
+        for name, label in tests.items():
+            last = _functions(source)[name].body[-1]  # type: ignore[attr-defined]
+            lines = source.decode("utf-8").splitlines(keepends=True)
+            first = lines[last.lineno - 1]
+            indent = first[: len(first) - len(first.lstrip())]
+            if len(indent.encode("utf-8")) != last.col_offset:
+                return None  # another statement stands on the same line
+            lines[last.end_lineno - 1] = lines[last.end_lineno - 1].rstrip("\r\n") + "\n"
+            lines.insert(last.end_lineno, f"{indent}with open({marker!r}, 'a', encoding='utf-8') as _marker: _marker.write({label + chr(10)!r})\n")
+            source = "".join(lines).encode("utf-8")
+            _functions(source)
+    except (KeyError, SyntaxError, ValueError, RecursionError):
+        return None
+    return source
+
+
 def still_checked(head: Optional[bytes], test: str, before: str) -> bool:
     """Tell whether a test still checks the expression of an old check, at least as strictly."""
     if head is None:
