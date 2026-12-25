@@ -20,7 +20,7 @@ TEST_GAP_REASONS = {
     "mutation_not_killed",
 }
 UNMEASURABLE = {"measurement_failed", "timed_out", "unsupported_runner"}
-CHECK_REASONS = {"assertion_weakened", "old_check_missing"}
+CHECK_REASONS = {"assertion_weakened", "old_check_missing", "test_catches_less"}
 # Doubt keeps the old code and the old tests. Nobody has to wait for a person.
 REFUSED_REASONS = {
     "expected_change_in_sensitive_path",
@@ -41,6 +41,11 @@ REWRITE = (
     "checks_to_rewrite: the old check no longer passes. If the task does not ask for another result, the code is wrong: fix it "
     "and put the old check back. If the task asks for it, write a check that is as strict as the old one, with one exact value."
 )
+CATCHES_LESS = (
+    "tests_that_catch_less: after the edit, these tests miss bugs in the named functions that the old version caught. Compare with "
+    "the old version at base_sha and cover the same behaviour again, for example with the old input or the old check."
+)
+NO_SKIPS = "skips_to_remove: remove these skips. A test that does not run proves nothing."
 NO_WEAKENING = "Do not delete, skip or weaken existing tests."
 
 
@@ -60,6 +65,10 @@ def next_step(report: Mapping[str, Any], attempt: int = 1, max_attempts: int = D
     if refused:
         return {**result, "action": "reject", "why": f"the old code and tests stay: {', '.join(refused)}"}
     known = TEST_GAP_REASONS | CHECK_REASONS | {"expected_change_unconfirmed"}
+    diff = checks.get("diff_analysis") or {}
+    skips = list(diff.get("skip_hits") or [])
+    if skips and diff.get("removed_asserts", 0) <= diff.get("added_asserts", 0):
+        known = known | {"assert_relaxed", "skipped_test_increased"}  # the agent can simply take the skip out
     other = [reason for reason in open_reasons if reason not in known]
     if other or not open_reasons:
         return {**result, "why": f"a new test cannot settle: {', '.join(other) or 'unknown reason'}"}
@@ -92,11 +101,19 @@ def next_step(report: Mapping[str, Any], attempt: int = 1, max_attempts: int = D
     asked = {(item["path"], item["test"], item["before"]) for item in [*restore, *rewrite]}
     for target, key in ((restore, "checks_to_restore"), (rewrite, "checks_to_rewrite")):
         target += [i for i in earlier.get(key) or [] if (i["path"], i["test"], i["before"]) not in asked]
+    # Only the functions are named. The bugs themselves stay in the private report, so the agent cannot write a test for just those.
+    lost = [
+        {"path": item["path"], "functions": item["functions_checked_less"]}
+        for item in checks.get("test_strength") or []
+        if item["lost_count"]
+    ]
     requirements = [
         *([] if rewrite else [TESTS_ONLY]),
         *(TEST_REQUIREMENTS if needs_failing_test else []),
         *([RESTORE] if restore else []),
         *([REWRITE] if rewrite else []),
+        *([CATCHES_LESS] if lost else []),
+        *([NO_SKIPS] if skips else []),
         NO_WEAKENING,
     ]
     return {
@@ -113,6 +130,8 @@ def next_step(report: Mapping[str, Any], attempt: int = 1, max_attempts: int = D
         "files_without_proof": gap.get("files_without_proof") or [],
         "checks_to_restore": restore,
         "checks_to_rewrite": rewrite,
+        "tests_that_catch_less": lost,
+        "skips_to_remove": skips,
         "requirements": requirements,
     }
 

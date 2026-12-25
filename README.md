@@ -13,6 +13,7 @@ When coding agents open pull requests, standard CI only tells you whether existi
 | **Protected Paths & Secret Guards** | Edits to workflows, governance files, lockfiles, deployment manifests, `.env*`, or hardcoded API keys/tokens | `protected_path_modified`, `secret_detected` |
 | **Scope & Diff Budget** | Source edits in `test_only` mode, edits outside `allowed_source_paths`, harness config edits, or oversized diffs | `source_code_touched_in_test_only`, `source_outside_allowlist`, `harness_config_modified`, `diff_too_large` |
 | **Anti-Gaming Test Diff Analysis** | Deleted tests, relaxed assertions, `@skip`/`xfail`/`test.only`, tautological assertions (`assert True`, `assertEqual(1, 1)`), missing companion tests | `test_deleted`, `assert_relaxed`, `tautological_test`, `missing_companion_test` |
+| **Edited Tests vs. Old Tests** | An edited Python test that catches fewer deliberate bugs than its old version, for example after its input got easier. A warning unless you [turn it on](#edited-tests) | `test_catches_less` |
 | **Locked Harness SHA-256** | Tampering with pre-committed test suites or runner configs against a locked hash manifest | `locked_harness_tampered`, `locked_hashes_not_on_base` |
 | **Multi-Run Flake & Base-vs-PR Diff** | Intermittent or deterministic failures across `flaky_runs` (default 3x), plus same-environment comparison against `base_ref` | `flaky_or_failing_test` (with `preexisting_base_flake_or_failure` vs `pr_introduced_regression_or_flake`) |
 | **Base Test Count Regression** | Runtime test-count drops (`load_tests` filtering, dynamic test skips) vs `base_ref` | `test_count_regressed`, `skipped_test_increased` |
@@ -105,6 +106,8 @@ agent-pr-gate next-step --report report.json --attempt 2 --output request.json
 | `ask_referee` | An old test expects a new result. Ask a second model, see below. |
 | `reject` | Close the PR. The old code and tests stay. Also after 3 requests (`--max-attempts`). |
 | `ask_human` | Something else is open that a test cannot settle, such as a protected path or a flaky test. |
+
+The gate does not tell the agent which bugs an [edited test](#edited-tests) missed, only in which functions.
 
 **Missing test.** The new test has to fail without the change and pass with it, run the lines the request lists, and touch nothing but tests. A refactoring that changes no behaviour cannot pass this, so it ends in `reject`.
 
@@ -210,8 +213,8 @@ jobs:
 - `test_only`: Only test files may change; rejects source edits, deleted tests, and assertion-free test additions.
 - `lint_only`: Formatting/lint-only diff constrained by diff-line budget (default `200`).
 - `scoped_bugfix`: Targeted fix constrained by diff-line budget (default `250`), optional `allowed_source_paths`, changed-line coverage, and mutation checks. A missing test or a large diff is [decided by its cause](#large-diffs-and-missing-tests). A PR that changes only docs (`.md`, `.rst`, `.adoc`, license and changelog files, images and notebooks under `docs/`) or only comments, docstrings and the version string of Python files needs no new test; the existing tests still have to pass. If your Markdown files drive behaviour, such as prompts, protect them with `--extra-protected-path`.
-- `feature_tdd`: Feature implementation with locked harness configs, required source + companion test changes, and diff-line budget (default `400`).
-- `product_feature`: Larger feature budget (default `650`) with the same TDD, allowlist, and harness protections.
+- `feature_tdd`: Feature implementation with locked harness configs, required source + companion test changes, and a warning above `400` changed lines.
+- `product_feature`: The same protections for larger features, with the warning above `650` lines.
 - `readonly`: Always rejects (`readonly_write_forbidden`) for read-only audit/review stages.
 
 ### Large diffs and missing tests
@@ -228,6 +231,21 @@ In `scoped_bugfix` mode the gate looks for the cause before it decides. The repo
 - `needs_review` is never an approval: `approved` is `false`, the exit code is `3`, and the GitHub Action fails. Read `verdict` to tell it apart from a rejection.
 - A check in an existing Python test that became weaker while the number of assertions stayed the same is rejected as `assertion_weakened`: for example `assertEqual(x, 5)` changed to `assertTrue(x)`, `==` changed to `in`, or a wider tolerance. The report shows both versions and whether the old check still passes on the new code. It only compares checks of the same expression, so it does not catch every trick.
 - Deleted tests, relaxed assertions, edited locked files, protected paths and secrets are always rejected.
+
+### Edited tests
+
+When a PR edits an existing Python test, the gate puts small bugs into the project functions that this test calls. It runs the old and the new version against the same bugs. A bug counts as lost when the old version caught it and now no test in the suite does. This also finds tests that kept their assertion but got an easier input.
+
+The result is a warning. `--block-weaker-tests` (Action input `block-weaker-tests`) turns it into the rejection `test_catches_less`. With `--task-file` or `--answer-to` it always rejects, because no person is in the loop there.
+
+**The author does not see the bugs.** They are picked at random after the tests were committed. The report, the log, the step summary and the request for the agent only name the functions. `--private-report bugs.json` writes the bugs and the random seed to a file outside the repository, for the maintainer. Pass it as `--previous-private-report` on the next attempt to try the same bugs again next to new ones. The GitHub Action never writes this file, because logs and artifacts of a public repository are public.
+
+What this does not stop:
+
+- The kinds of bugs are open source, so an agent can know them. It cannot know which ones are picked.
+- The tests of the PR run on the same machine as the gate. A hostile test could read the changed source while it runs and send it out. Run the gate without network access and on another machine than the agent if that matters to you.
+- On `pull_request`, GitHub takes the workflow file from the PR. The gate rejects changes to workflows, but a PR could remove the gate itself. Protect `.github/` with a required code owner review, or run the gate outside the repository.
+- Only Python tests started with `python -m ...` are compared, and only against functions the test reaches directly. Changes in `conftest.py` or shared test helpers are not compared. The report says when a file could not be compared.
 
 ## License
 

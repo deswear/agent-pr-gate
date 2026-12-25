@@ -77,6 +77,10 @@ inputs:
     description: "Optional override for maximum diff line budget"
     required: false
     default: ""
+  block-weaker-tests:
+    description: "Reject an edited test that catches fewer deliberate bugs than its old version; otherwise it is a warning"
+    required: false
+    default: "false"
   test-timeout-s:
     description: "Timeout in seconds per command invocation"
     required: false
@@ -132,6 +136,7 @@ runs:
         INPUT_ALLOWED_SOURCE_PATHS: ${{ inputs.allowed-source-paths }}
         INPUT_EXTRA_PROTECTED_PATHS: ${{ inputs.extra-protected-paths }}
         INPUT_MAX_DIFF_LINES: ${{ inputs.max-diff-lines }}
+        INPUT_BLOCK_WEAKER_TESTS: ${{ inputs.block-weaker-tests }}
         INPUT_TEST_TIMEOUT_S: ${{ inputs.test-timeout-s }}
         INPUT_REPORT_PATH: ${{ inputs.report-path }}
         INPUT_WRITE_STEP_SUMMARY: ${{ inputs.write-step-summary }}
@@ -185,6 +190,7 @@ runs:
             min_changed_line_coverage=float(os.environ.get("INPUT_MIN_CHANGED_LINE_COVERAGE", "0.7") or "0.7"),
             base_flake_compare_runs=int(os.environ.get("INPUT_BASE_FLAKE_COMPARE_RUNS", "2") or "2"),
             enable_mutation=_as_bool("INPUT_ENABLE_MUTATION", True),
+            block_weaker_tests=_as_bool("INPUT_BLOCK_WEAKER_TESTS", False),
         )
 
         report_path = Path(os.environ.get("INPUT_REPORT_PATH", "agent-pr-gate-report.json") or "agent-pr-gate-report.json")

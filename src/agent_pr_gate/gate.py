@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import os
 import re
+import secrets
 import shlex
 import subprocess
 import tempfile
@@ -51,6 +52,7 @@ from .patterns import (
 )
 from .receipt import load_trusted_locked_hashes, locked_hashes_digest, resolve_commit
 from .retry import check_answer
+from .test_strength import MAX_MUTANTS, compare_edited_tests, missed_bugs, split_results
 
 MAX_OLD_CHECKS = 5  # each one is a full run of the tests
 VALID_MODES: Tuple[str, ...] = (
@@ -78,6 +80,8 @@ class ValidationResult:
     reasons: List[str] = field(default_factory=list)
     checks: Dict[str, Any] = field(default_factory=dict)
     review_reasons: List[str] = field(default_factory=list)
+    # Which bugs the gate planted. Never part of the report, the log or a request: whoever writes the tests could read it there.
+    private: Dict[str, Any] = field(default_factory=dict, repr=False)
 
     @property
     def verdict(self) -> str:
@@ -88,7 +92,9 @@ class ValidationResult:
 
     def to_dict(self) -> Dict[str, Any]:
         """Serialize the validation result into a JSON-compatible dictionary."""
-        return {**asdict(self), "verdict": self.verdict}
+        public = asdict(self)
+        del public["private"]
+        return {**public, "verdict": self.verdict}
 
 
 def build_secret_scrubbed_env() -> Dict[str, str]:
@@ -315,6 +321,9 @@ def validate_pr(
     author_model: Optional[str] = None,
     sensitive_path_globs: Optional[Sequence[str]] = None,
     max_expected_change_lines: int = MAX_SOURCE_LINES,
+    previous_private_report: Optional[Mapping[str, Any]] = None,
+    mutation_seed: Optional[str] = None,
+    block_weaker_tests: bool = False,
 ) -> ValidationResult:
     """Run deterministic verification gates on a git diff between base_ref and head_ref.
 
@@ -434,9 +443,12 @@ def validate_pr(
         if outside_allowlist_paths:
             checks["outside_allowlist_paths"] = sorted(set(outside_allowlist_paths))
     elif mode in ("feature_tdd", "product_feature"):
-        limit = max_diff_lines if max_diff_lines is not None else DEFAULT_MAX_DIFF_LINES[mode]
-        if total_diff_lines > limit:
-            reasons.append("diff_too_large")
+        if max_diff_lines is not None:
+            if total_diff_lines > max_diff_lines:
+                reasons.append("diff_too_large")
+        elif total_diff_lines > DEFAULT_MAX_DIFF_LINES[mode]:
+            # Tests and moved code make a feature large more often than risky logic does. Only a limit set by the user blocks.
+            checks["warnings"] = [f"large diff: {total_diff_lines} lines, more than the usual {DEFAULT_MAX_DIFF_LINES[mode]} for {mode}"]
         for status, path_a, path_b in changed:
             if status.startswith("D") and is_test_path(path_a):
                 reasons.append("test_deleted")
@@ -476,6 +488,7 @@ def validate_pr(
         and not analysis["tautology_hits"]
     ):
         reasons.append("tautological_test")
+    private: Dict[str, Any] = {}
     weakened: List[Dict[str, Any]] = []
     expectations: List[Dict[str, Any]] = []
     for _status, path_a, path_b in changed:
@@ -677,6 +690,34 @@ def validate_pr(
                     ):
                         reasons.append("skipped_test_increased")
 
+            if enable_mutation:
+                edited = [
+                    {"path": path_b or path_a, "old": read_blob(repo, base_sha, path_a), "new": read_blob(repo, head_sha, path_b or path_a)}
+                    for status, path_a, path_b in changed
+                    if is_test_path(path_a) and path_a.endswith(".py") and status[:1] in "MR"
+                ]
+                strength = compare_edited_tests(
+                    checkout_dir,
+                    [item for item in edited if item["old"] is not None and item["new"] is not None],
+                    test_cmd,
+                    scrubbed_env,
+                    restore=lambda: checkout_clean(checkout_dir, head_sha),
+                    time_budget_s=mutation_time_budget_s,
+                    test_timeout_s=test_timeout_s,
+                    seed=mutation_seed or secrets.token_hex(8),  # the author must not know in advance what will be broken
+                    again=missed_bugs(previous_private_report),
+                    # Without the earlier list a new random choice is made, so take more of them.
+                    max_mutants=MAX_MUTANTS * (2 if (answer_to or {}).get("tests_that_catch_less") else 1),
+                )
+                if strength:
+                    checks["test_strength"], private["test_strength"] = split_results(strength)
+                # As with expected values: without an unattended caller the report lists it and nobody's PR starts to fail.
+                if any(item["lost"] for item in strength):
+                    if block_weaker_tests or prove_expectations or task_file is not None or answer_to is not None:
+                        reasons.append("test_catches_less")
+                    else:
+                        checks.setdefault("warnings", []).append("an edited test catches fewer bugs than before")
+
             if prove_expectations:
 
                 def run_old_tests(items: Sequence[Dict[str, Any]], whole_files: bool) -> str:
@@ -796,6 +837,17 @@ def validate_pr(
                 if rev_rc == 0:
                     reasons.append("base_revert_did_not_fail")
                     checks["base_revert_output"] = rev_out[-1000:]
+                elif needs_failing_test:
+                    # Mutants cannot test data and other languages. Putting back that file alone shows whether a test checks it.
+                    for src_rel in [p for p in behaviour_files if not p.lower().endswith(".py")][:MAX_OLD_CHECKS]:
+                        checkout_clean(revert_dir, head_sha)
+                        old_file = read_blob(repo, base_sha, src_rel)
+                        if old_file is None:
+                            continue
+                        (revert_dir / src_rel).parent.mkdir(parents=True, exist_ok=True)
+                        (revert_dir / src_rel).write_bytes(old_file)
+                        if run_command(test_cmd, revert_dir, scrubbed_env, timeout_s=test_timeout_s)[0] != 0:
+                            checks.setdefault("files_checked_by_revert", []).append(src_rel)
 
             if enable_mutation and mode in ("test_only", "scoped_bugfix", "feature_tdd", "product_feature"):
                 eff_targets = mutation_targets
@@ -851,10 +903,14 @@ def validate_pr(
         coverage = checks.get("changed_line_coverage") or {}
         measured = coverage.get("measured") and coverage.get("total_lines", 0) > 0
         # A file the gate cannot measure stays open, even if another file's test is good.
+        by_revert = checks.get("files_checked_by_revert") or []
+        gap["files_without_proof"] = [p for p in gap["files_without_proof"] if p not in by_revert]
         unmeasured = [p for p in gap["files_without_proof"] if not p.lower().endswith(".py")]
         still_open = gap["lines_not_run_by_tests"] or gap["lines_run_but_not_checked"] or unmeasured
         if gap["outcome"] == NEEDS_REVIEW and measured and not still_open:
             gap.update(outcome=ACCEPTED, why="the new test fails without the change, and no requested line is left open")
+        if gap["outcome"] == ACCEPTED and "mutation_inconclusive" in review_reasons:
+            review_reasons.remove("mutation_inconclusive")  # no mutant fits the changed lines, but undoing them fails the test
         decide(gap, "missing_companion_test")
 
     deduped_reasons = list(dict.fromkeys(reasons))
@@ -864,4 +920,5 @@ def validate_pr(
         reasons=deduped_reasons,
         checks=checks,
         review_reasons=deduped_review,
+        private=private,
     )

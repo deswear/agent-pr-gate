@@ -77,6 +77,25 @@ class RetryTests(unittest.TestCase):
         res = self._answer(self._request(), "self.assertEqual(price(-5), 0)")
         self.assertEqual(res.verdict, "needs_review", (res.reasons, res.checks.get("decisions")))
 
+    def test_text_and_data_without_a_mutant_are_settled_by_undoing_them(self) -> None:
+        source = SOURCE + "\n\ndef unit():\n    return 'EUR'\n"
+        self.base = self._commit({"calc.py": source, "rates.json": "{\"low\": 1}\n"})
+        self.head = self._commit({"calc.py": source.replace("EUR", "TRY"), "rates.json": "{\"low\": 2}\n"})
+        request = self._request()
+        self.assertEqual(request["action"], "ask_agent")
+        header = "import json; from calc import unit; self.assertEqual(unit(), 'TRY')"
+        res = self._answer(request, header)
+        self.assertNotEqual(res.verdict, "approved", res.checks.get("decisions"))  # nothing checks rates.json
+        res = self._answer(request, header + "; self.assertEqual(json.load(open('rates.json'))['low'], 2)")
+        self.assertEqual(res.verdict, "approved", (res.reasons, res.review_reasons, res.checks.get("decisions")))
+
+    def test_added_skip_goes_back_to_the_agent(self) -> None:
+        tests = HEADER.replace("    def", "    @unittest.skipIf(False, 'x')\n    def") + "self.assertEqual(price(-5), 0)\n"
+        res = self._validate(self._commit({"tests/test_more.py": tests}))
+        self.assertIn("assert_relaxed", res.reasons)
+        request = next_step(res.to_dict())
+        self.assertEqual((request["action"], len(request["skips_to_remove"])), ("ask_agent", 1))
+
     def test_answer_must_not_touch_source_or_another_base(self) -> None:
         request = self._request()
         res = self._answer(request, "self.assertEqual(price(-5), 0)", **{"calc.py": FIXED + "\n\nextra = 1\n"})
