@@ -14,6 +14,7 @@ from .gate import (
 )
 from .git_ops import force_rmtree
 from .patterns import is_harness_config_path, is_protected_path, is_test_path
+from .receipt import verify_report
 
 __all__ = [
     "DEFAULT_MAX_DIFF_LINES",
@@ -30,4 +31,5 @@ __all__ = [
     "parse_test_summary",
     "snapshot_harness_hashes",
     "validate_pr",
+    "verify_report",
 ]

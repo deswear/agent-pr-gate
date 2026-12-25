@@ -13,7 +13,7 @@ When coding agents open pull requests, standard CI only tells you whether existi
 | **Protected Paths & Secret Guards** | Edits to workflows, governance files, lockfiles, deployment manifests, `.env*`, or hardcoded API keys/tokens | `protected_path_modified`, `secret_detected` |
 | **Scope & Diff Budget** | Source edits in `test_only` mode, edits outside `allowed_source_paths`, harness config edits, or oversized diffs | `source_code_touched_in_test_only`, `source_outside_allowlist`, `harness_config_modified`, `diff_too_large` |
 | **Anti-Gaming Test Diff Analysis** | Deleted tests, relaxed assertions, `@skip`/`xfail`/`test.only`, tautological assertions (`assert True`, `assertEqual(1, 1)`), missing companion tests | `test_deleted`, `assert_relaxed`, `tautological_test`, `missing_companion_test` |
-| **Locked Harness SHA-256** | Tampering with pre-committed test suites or runner configs against a locked hash manifest | `locked_harness_tampered` |
+| **Locked Harness SHA-256** | Tampering with pre-committed test suites or runner configs against a locked hash manifest | `locked_harness_tampered`, `locked_hashes_not_on_base` |
 | **Multi-Run Flake & Base-vs-PR Diff** | Intermittent or deterministic failures across `flaky_runs` (default 3x), plus same-environment comparison against `base_ref` | `flaky_or_failing_test` (with `preexisting_base_flake_or_failure` vs `pr_introduced_regression_or_flake`) |
 | **Base Test Count Regression** | Runtime test-count drops (`load_tests` filtering, dynamic test skips) vs `base_ref` | `test_count_regressed`, `skipped_test_increased` |
 | **Python Changed-Line Coverage** | Modified/added executable Python lines not covered by tests (via stdlib `sys.settrace` + AST) | `changed_line_coverage_low` |
@@ -42,6 +42,19 @@ Capture SHA-256 digests of runner configs (`pytest.ini`, `pyproject.toml`, `pack
 agent-pr-gate snapshot-hashes --repo . --extra tests/test_acceptance.py --output locked-hashes.json
 ```
 
+Commit the lock file to the base branch, or keep it outside the repository. A lock file tracked in the repository is always read from the base commit, and a PR that edits it is rejected with `protected_path_modified`. A lock file that exists only in the PR is rejected with `locked_hashes_not_on_base`.
+
+#### Updating a locked test
+
+Sometimes a locked assertion is out of date and has to change with the fix. The gate fails closed, and a maintainer approves the change by re-locking:
+
+1. Review the test change on the PR branch.
+2. Check out that branch and run `snapshot-hashes` again with the same `--extra` paths.
+3. Commit only the new lock file to the base branch yourself.
+4. Update the PR branch from base and re-run the gate.
+
+If the PR changes the test again after that, the hashes no longer match and it is rejected.
+
 ### 2. Validate a PR or branch
 
 ```bash
@@ -61,6 +74,16 @@ Exit codes:
 - `1`: PR rejected (one or more gates failed)
 - `2`: Invalid CLI arguments, missing files, or execution error
 
+### 3. Check a saved report before relying on it
+
+Each report records the exact base SHA, head SHA and a digest of the locked hashes under `checks.receipt`. `verify-report` rejects a report that was produced for other commits, for example when the branch was amended after it passed:
+
+```bash
+agent-pr-gate verify-report --report agent-pr-gate-report.json --base main --head HEAD
+```
+
+It uses the same exit codes. Add `--locked-hashes` to also require the same lock. The report is not signed, so take it from a place the PR author cannot write to, such as a CI artifact.
+
 ## Python API
 
 ```python
@@ -74,7 +97,7 @@ result = validate_pr(
     head_ref="feature/fix-parser",
     mode="feature_tdd",
     test_cmd=["python", "-B", "-m", "unittest", "discover", "-s", "tests"],
-    locked_harness_hashes=locked,
+    locked_harness_hashes=locked,  # or locked_hashes_file="locked-hashes.json"
     allowed_source_paths=["src/**"],
     verify_base_revert=True,
 )

@@ -4,9 +4,10 @@ import argparse
 import json
 import sys
 from pathlib import Path
-from typing import Dict, List, Optional, Sequence, Tuple
+from typing import List, Optional, Sequence, Tuple
 
 from .gate import VALID_MODES, ValidationResult, snapshot_harness_hashes, validate_pr
+from .receipt import load_trusted_locked_hashes, locked_hashes_digest, resolve_commit, verify_report
 
 __version__ = "0.1.1"
 
@@ -21,6 +22,10 @@ def render_markdown_summary(result: ValidationResult) -> str:
         f"- **Changed files:** `{len(result.checks.get('changed_files', []))}`",
         f"- **Diff lines:** `{result.checks.get('total_diff_lines', 0)}`",
     ]
+    receipt = result.checks.get("receipt")
+    if isinstance(receipt, dict):
+        lines.append(f"- **Base commit:** `{receipt.get('base_sha')}`")
+        lines.append(f"- **Head commit:** `{receipt.get('head_sha')}`")
     if result.reasons:
         lines.append(f"- **Rejection reasons:** {', '.join(f'`{r}`' for r in result.reasons)}")
     else:
@@ -154,7 +159,7 @@ def build_parser() -> argparse.ArgumentParser:
         default=90.0,
         help="Mutation testing time budget in seconds (default: 90.0)",
     )
-    val.add_argument("--locked-hashes", default=None, help="Path to JSON file of locked path->sha256 hashes")
+    val.add_argument("--locked-hashes", default=None, help="JSON file of locked path->sha256 hashes; read from the base commit when it is tracked in the repo")
     val.add_argument(
         "--allowed-source-path",
         action="append",
@@ -184,6 +189,16 @@ def build_parser() -> argparse.ArgumentParser:
         help="Stdout output format (default: text)",
     )
 
+    ver = subparsers.add_parser(
+        "verify-report",
+        help="Check that a saved JSON report was produced for exactly this base and head commit.",
+    )
+    ver.add_argument("--report", required=True, help="JSON report written by validate --json-out")
+    ver.add_argument("--repo", default=".", help="Path to git repository (default: .)")
+    ver.add_argument("--base", required=True, help="Base git ref or commit SHA the report must match")
+    ver.add_argument("--head", default="HEAD", help="Head git ref or commit SHA the report must match (default: HEAD)")
+    ver.add_argument("--locked-hashes", default=None, help="Also require the report to have used this lock file")
+
     return parser
 
 
@@ -208,19 +223,6 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         return 0
 
     if args.command == "validate":
-        locked_hashes: Optional[Dict[str, str]] = None
-        if args.locked_hashes:
-            try:
-                raw_locked = json.loads(Path(args.locked_hashes).read_text(encoding="utf-8"))
-                if not isinstance(raw_locked, dict) or not all(
-                    isinstance(k, str) and isinstance(v, str) for k, v in raw_locked.items()
-                ):
-                    raise ValueError("locked hashes JSON must be an object mapping file paths to SHA-256 strings")
-                locked_hashes = raw_locked
-            except Exception as exc:
-                print(f"Failed to read --locked-hashes: {exc}", file=sys.stderr)
-                return 2
-
         try:
             extra_secrets = _parse_secret_patterns(args.extra_secret_pattern)
         except ValueError as exc:
@@ -237,7 +239,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 mutation_targets=args.mutation_target or None,
                 flaky_runs=args.flaky_runs,
                 max_diff_lines=args.max_diff_lines,
-                locked_harness_hashes=locked_hashes,
+                locked_hashes_file=args.locked_hashes,
                 allowed_source_paths=args.allowed_source_path or None,
                 extra_protected_paths=args.extra_protected_path,
                 extra_secret_patterns=extra_secrets,
@@ -275,5 +277,31 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             sys.stdout.write(_render_text_summary(result))
 
         return 0 if result.approved else 1
+
+    if args.command == "verify-report":
+        try:
+            report = json.loads(Path(args.report).read_text(encoding="utf-8"))
+            if not isinstance(report, dict):
+                raise ValueError("report must be a JSON object")
+            repo = Path(args.repo)
+            base_sha = resolve_commit(repo, args.base)
+            head_sha = resolve_commit(repo, args.head)
+            digest: Optional[str] = None
+            if args.locked_hashes:
+                hashes, source, _ = load_trusted_locked_hashes(repo, args.locked_hashes, base_sha, head_sha)
+                if source == "untrusted":
+                    raise ValueError("--locked-hashes file is not on the base commit")
+                digest = locked_hashes_digest(hashes)
+        except Exception as exc:
+            print(f"Report verification error: {exc}", file=sys.stderr)
+            return 2
+        problems = verify_report(
+            report, base_sha, head_sha, expected_locked_digest=digest, check_locked_digest=bool(args.locked_hashes)
+        )
+        if problems:
+            print("agent-pr-gate: report REJECTED\nreasons: " + ", ".join(problems))
+            return 1
+        print(f"agent-pr-gate: report VALID (base={base_sha}, head={head_sha})")
+        return 0
 
     return 2

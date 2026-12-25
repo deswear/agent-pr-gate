@@ -62,7 +62,7 @@ inputs:
     required: false
     default: ""
   locked-hashes-file:
-    description: "Optional path to JSON file mapping locked files to expected SHA-256 digests"
+    description: "Optional path to JSON file of locked SHA-256 digests; read from the base commit when tracked in the repo"
     required: false
     default: ""
   allowed-source-paths:
@@ -156,11 +156,6 @@ runs:
                     items.append(cleaned)
             return items
 
-        locked_hashes = None
-        locked_file = os.environ.get("INPUT_LOCKED_HASHES_FILE", "").strip()
-        if locked_file:
-            locked_hashes = json.loads(Path(locked_file).read_text(encoding="utf-8"))
-
         max_diff_raw = os.environ.get("INPUT_MAX_DIFF_LINES", "").strip()
         max_diff_lines = int(max_diff_raw) if max_diff_raw else None
 
@@ -173,7 +168,7 @@ runs:
             mutation_targets=_as_list("INPUT_MUTATION_TARGETS") or None,
             flaky_runs=int(os.environ.get("INPUT_FLAKY_RUNS", "3") or "3"),
             max_diff_lines=max_diff_lines,
-            locked_harness_hashes=locked_hashes,
+            locked_hashes_file=os.environ.get("INPUT_LOCKED_HASHES_FILE", "").strip() or None,
             allowed_source_paths=_as_list("INPUT_ALLOWED_SOURCE_PATHS") or None,
             extra_protected_paths=_as_list("INPUT_EXTRA_PROTECTED_PATHS"),
             verify_base_revert=_as_bool("INPUT_VERIFY_BASE_REVERT", False),
