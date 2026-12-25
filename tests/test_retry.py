@@ -72,6 +72,11 @@ class RetryTests(unittest.TestCase):
         self.assertNotIn("base_revert_did_not_fail", res.reasons)
         self.assertNotEqual(res.verdict, "approved", res.checks.get("decisions"))
 
+    def test_file_the_gate_cannot_measure_stays_with_a_person(self) -> None:
+        self.head = self._commit({"web.js": "export const limit = 5;\n"})
+        res = self._answer(self._request(), "self.assertEqual(price(-5), 0)")
+        self.assertEqual(res.verdict, "needs_review", (res.reasons, res.checks.get("decisions")))
+
     def test_answer_must_not_touch_source_or_another_base(self) -> None:
         request = self._request()
         res = self._answer(request, "self.assertEqual(price(-5), 0)", **{"calc.py": FIXED + "\n\nextra = 1\n"})

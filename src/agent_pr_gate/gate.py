@@ -38,8 +38,8 @@ from .patterns import (
     matches_any_glob,
     normalize_rel_path,
 )
-from .retry import check_answer
 from .receipt import load_trusted_locked_hashes, locked_hashes_digest, resolve_commit
+from .retry import check_answer
 
 VALID_MODES: Tuple[str, ...] = (
     "test_only",
@@ -720,13 +720,17 @@ def validate_pr(
             ),
             "missing_companion_test",
         )
-
     elif answer_to is not None and behaviour_files:
         # The new test already failed without the change, so only the lines it leaves open matter here.
         gap = explain_missing_test(
             behaviour_files, checks.get("changed_line_coverage"), checks.get("mutation"), min_changed_line_coverage
         )
-        if gap["outcome"] != REJECTED and not gap["lines_not_run_by_tests"] and not gap["lines_run_but_not_checked"]:
+        coverage = checks.get("changed_line_coverage") or {}
+        measured = coverage.get("measured") and coverage.get("total_lines", 0) > 0
+        # A file the gate cannot measure stays open, even if another file's test is good.
+        unmeasured = [p for p in gap["files_without_proof"] if not p.lower().endswith(".py")]
+        still_open = gap["lines_not_run_by_tests"] or gap["lines_run_but_not_checked"] or unmeasured
+        if gap["outcome"] == NEEDS_REVIEW and measured and not still_open:
             gap.update(outcome=ACCEPTED, why="the new test fails without the change, and no requested line is left open")
         decide(gap, "missing_companion_test")
 
