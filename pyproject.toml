@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "agent-pr-gate"
-version = "0.2.0"
+version = "0.3.0"
 description = "Deterministic verification gates for AI-authored pull requests."
 readme = "README.md"
 license = { text = "MIT" }

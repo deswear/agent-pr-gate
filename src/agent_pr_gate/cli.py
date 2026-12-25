@@ -9,7 +9,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 from .gate import VALID_MODES, ValidationResult, snapshot_harness_hashes, validate_pr
 from .receipt import load_trusted_locked_hashes, locked_hashes_digest, resolve_commit, verify_report
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"
 
 
 def _line_list(by_file: Dict[str, List[int]]) -> str:
