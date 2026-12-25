@@ -128,7 +128,7 @@ jobs:
           python-version: "3.12"
 
       - name: Run agent-pr-gate
-        uses: deswear/agent-pr-gate@v0.1.1
+        uses: deswear/agent-pr-gate@v0.2.0
         with:
           base-ref: ${{ github.event.pull_request.base.sha }}
           head-ref: ${{ github.event.pull_request.head.sha }}

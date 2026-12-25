@@ -9,7 +9,7 @@ from typing import List, Optional, Sequence, Tuple
 from .gate import VALID_MODES, ValidationResult, snapshot_harness_hashes, validate_pr
 from .receipt import load_trusted_locked_hashes, locked_hashes_digest, resolve_commit, verify_report
 
-__version__ = "0.1.1"
+__version__ = "0.2.0"
 
 
 def render_markdown_summary(result: ValidationResult) -> str:
