@@ -92,6 +92,17 @@ def compute_file_sha256(path: Path) -> str:
     return h.hexdigest()
 
 
+def _matches_locked_hash(path: Path, expected_sha: str) -> bool:
+    """Compare a file to its locked digest, ignoring only LF/CRLF differences from git's autocrlf."""
+    if compute_file_sha256(path) == expected_sha:
+        return True
+    lf = path.read_bytes().replace(b"\r\n", b"\n")
+    return expected_sha in {
+        hashlib.sha256(lf).hexdigest(),
+        hashlib.sha256(lf.replace(b"\n", b"\r\n")).hexdigest(),
+    }
+
+
 def snapshot_harness_hashes(repo_dir: Path | str, extra_paths: Sequence[str] = ()) -> Dict[str, str]:
     """Snapshot SHA-256 hashes of runner config files and explicitly locked test/spec files."""
     hashes: Dict[str, str] = {}
@@ -444,7 +455,7 @@ def validate_pr(
             tampered: List[str] = []
             for rel, expected_sha in locked_harness_hashes.items():
                 p_locked = checkout_dir / normalize_rel_path(rel)
-                if not p_locked.is_file() or compute_file_sha256(p_locked) != expected_sha:
+                if not p_locked.is_file() or not _matches_locked_hash(p_locked, expected_sha):
                     tampered.append(rel)
             checks["locked_harness_checked"] = len(locked_harness_hashes)
             if tampered:

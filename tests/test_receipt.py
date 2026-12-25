@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import io
 import json
 import os
@@ -125,6 +126,15 @@ class ReceiptAndTrustedLockTests(unittest.TestCase):
         self._commit({SPEC: TESTS.replace("40", "60").replace("price(1), 2", "price(2), 3")})
         res = self._validate("main", "fix", locked_hashes_file=self.repo / LOCK)
         self.assertIn("locked_harness_tampered", res.reasons)
+
+    def test_lock_made_with_other_line_endings_still_matches(self) -> None:
+        self._commit(self._fix())
+        head = _git(self.repo, "rev-parse", "HEAD")
+        for fixed_text, tampered in ((TESTS.replace("40", "60"), False), (TESTS, True)):
+            for newline in ("\n", "\r\n"):
+                digest = hashlib.sha256(fixed_text.replace("\n", newline).encode("utf-8")).hexdigest()
+                res = self._validate("HEAD~1", head, locked_harness_hashes={SPEC: digest}, enable_mutation=False)
+                self.assertEqual("locked_harness_tampered" in res.reasons, tampered, res.reasons)
 
     def test_report_is_stale_once_the_branch_or_lock_changes(self) -> None:
         base = _git(self.repo, "rev-parse", "HEAD")
