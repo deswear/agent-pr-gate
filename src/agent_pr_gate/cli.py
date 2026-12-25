@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from .gate import VALID_MODES, ValidationResult, snapshot_harness_hashes, validate_pr
+from .retry import DEFAULT_MAX_ATTEMPTS, next_step
 from .receipt import load_trusted_locked_hashes, locked_hashes_digest, resolve_commit, verify_report
 
 __version__ = "0.3.0"
@@ -249,6 +250,7 @@ def build_parser() -> argparse.ArgumentParser:
         default=[],
         help="Additional secret regex as NAME=REGEX (repeatable)",
     )
+    val.add_argument("--answer-to", default=None, help="Request JSON from next-step that this head answers; keep it where the PR author cannot write")
     val.add_argument("--max-diff-lines", type=int, default=None, help="Override mode diff line budget")
     val.add_argument("--test-timeout", type=int, default=120, help="Per-command timeout in seconds (default: 120)")
     val.add_argument("--json-out", default=None, help="Write full JSON result to file")
@@ -269,6 +271,15 @@ def build_parser() -> argparse.ArgumentParser:
     ver.add_argument("--base", required=True, help="Base git ref or commit SHA the report must match")
     ver.add_argument("--head", default="HEAD", help="Head git ref or commit SHA the report must match (default: HEAD)")
     ver.add_argument("--locked-hashes", default=None, help="Also require the report to have used this lock file")
+
+    nxt = subparsers.add_parser(
+        "next-step",
+        help="Turn a report into the next action: none, add_test (a request for the agent) or ask_human.",
+    )
+    nxt.add_argument("--report", required=True, help="JSON report written by validate --json-out")
+    nxt.add_argument("--attempt", type=int, default=1, help="Which request this would be, counted by the caller (default: 1)")
+    nxt.add_argument("--max-attempts", type=int, default=DEFAULT_MAX_ATTEMPTS, help="Requests before a person decides (default: 3)")
+    nxt.add_argument("--output", default=None, help="Write the JSON to a file instead of stdout")
 
     return parser
 
@@ -301,6 +312,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             return 2
 
         try:
+            answer_to = json.loads(Path(args.answer_to).read_text(encoding="utf-8")) if args.answer_to else None
+            if answer_to is not None and not isinstance(answer_to, dict):
+                raise ValueError("--answer-to must be a JSON object")
             result = validate_pr(
                 repo_path=args.repo,
                 base_ref=args.base,
@@ -311,6 +325,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 flaky_runs=args.flaky_runs,
                 max_diff_lines=args.max_diff_lines,
                 locked_hashes_file=args.locked_hashes,
+                answer_to=answer_to,
                 allowed_source_paths=args.allowed_source_path or None,
                 extra_protected_paths=args.extra_protected_path,
                 extra_secret_patterns=extra_secrets,
@@ -348,6 +363,21 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             sys.stdout.write(_render_text_summary(result))
 
         return {"approved": 0, "rejected": 1, "needs_review": 3}[result.verdict]
+
+    if args.command == "next-step":
+        try:
+            report = json.loads(Path(args.report).read_text(encoding="utf-8"))
+            if not isinstance(report, dict):
+                raise ValueError("report must be a JSON object")
+            step = json.dumps(next_step(report, args.attempt, args.max_attempts), indent=2) + "\n"
+            if args.output:
+                Path(args.output).write_text(step, encoding="utf-8")
+            else:
+                sys.stdout.write(step)
+        except (OSError, ValueError) as exc:
+            print(f"Next step error: {exc}", file=sys.stderr)
+            return 2
+        return 0
 
     if args.command == "verify-report":
         try:

@@ -87,6 +87,23 @@ agent-pr-gate verify-report --report agent-pr-gate-report.json --base main --hea
 
 It uses the same exit codes. Add `--locked-hashes` to also require the same lock. The report is not signed, so take it from a place the PR author cannot write to, such as a CI artifact.
 
+### 4. Send a missing test back to the agent
+
+Before a person looks at a missing test, the agent that wrote the change can try to add it:
+
+```bash
+agent-pr-gate next-step --report report.json --attempt 1 --output request.json
+# action "add_test": give request.json to the agent, let it commit tests, then check the new head
+agent-pr-gate validate --base main --head HEAD --test-cmd "..." --answer-to request.json --json-out report.json
+agent-pr-gate next-step --report report.json --attempt 2 --output request.json
+```
+
+`action` is `none` (approved), `add_test` or `ask_human`. A request lists the lines no test runs, the lines that can break unnoticed, and what the new test has to do. It is only made when a test can settle every open finding. After 3 requests (`--max-attempts`) the action is `ask_human`.
+
+With `--answer-to` the gate rejects the PR if the agent touched anything but tests, or if the tests still pass without the change. The requested lines have to be run and checked too. A refactoring that changes no behaviour cannot pass this, so it ends with a person.
+
+The gate calls no model. Your script starts the agent, counts the attempts and keeps `request.json` and the report where the agent cannot write to them.
+
 ## Python API
 
 ```python

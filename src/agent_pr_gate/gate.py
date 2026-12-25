@@ -7,12 +7,12 @@ import shlex
 import tempfile
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from .assertions import find_weakened_assertions
 from .companion import needs_companion_test
 from .coverage_probe import run_python_changed_line_coverage
-from .decisions import CODE_SUFFIXES, NEEDS_REVIEW, REJECTED, explain_diff_size, explain_missing_test
+from .decisions import ACCEPTED, CODE_SUFFIXES, NEEDS_REVIEW, REJECTED, explain_diff_size, explain_missing_test
 from .git_ops import (
     checkout_clean,
     clone_isolated_repo,
@@ -38,6 +38,7 @@ from .patterns import (
     matches_any_glob,
     normalize_rel_path,
 )
+from .retry import check_answer
 from .receipt import load_trusted_locked_hashes, locked_hashes_digest, resolve_commit
 
 VALID_MODES: Tuple[str, ...] = (
@@ -296,6 +297,7 @@ def validate_pr(
     mutation_max_mutants: int = 12,
     mutation_time_budget_s: float = 90.0,
     locked_hashes_file: Optional[Path | str] = None,
+    answer_to: Optional[Mapping[str, Any]] = None,
 ) -> ValidationResult:
     """Run deterministic verification gates on a git diff between base_ref and head_ref.
 
@@ -340,6 +342,12 @@ def validate_pr(
         "locked_hashes_sha256": locked_hashes_digest(locked_harness_hashes),
         "locked_hashes_source": locked_source,
     }
+
+    if answer_to is not None:
+        answer = check_answer(repo, answer_to, base_sha, head_sha)
+        checks["answer_to_request"] = answer
+        reasons.extend(answer["problems"])
+        verify_base_revert = True  # the new test has to fail without the change
 
     name_status_raw = run_git(repo, ["diff", "--name-status", base_sha, head_sha])
     changed = parse_name_status(name_status_raw)
@@ -475,7 +483,7 @@ def validate_pr(
         enable_mutation = enable_mutation and bool(mutation_targets)
     explain_test_gap = False
     if mode in ("scoped_bugfix", "feature_tdd", "product_feature") and source_touched and analysis["added_asserts"] == 0:
-        if mode == "scoped_bugfix" and behaviour_files:
+        if mode == "scoped_bugfix" and behaviour_files and answer_to is None:
             explain_test_gap = True  # decided below, once coverage and mutation have run
         else:
             reasons.append("missing_companion_test")
@@ -712,6 +720,15 @@ def validate_pr(
             ),
             "missing_companion_test",
         )
+
+    elif answer_to is not None and behaviour_files:
+        # The new test already failed without the change, so only the lines it leaves open matter here.
+        gap = explain_missing_test(
+            behaviour_files, checks.get("changed_line_coverage"), checks.get("mutation"), min_changed_line_coverage
+        )
+        if gap["outcome"] != REJECTED and not gap["lines_not_run_by_tests"] and not gap["lines_run_but_not_checked"]:
+            gap.update(outcome=ACCEPTED, why="the new test fails without the change, and no requested line is left open")
+        decide(gap, "missing_companion_test")
 
     deduped_reasons = list(dict.fromkeys(reasons))
     deduped_review = [r for r in dict.fromkeys(review_reasons) if r not in deduped_reasons]
