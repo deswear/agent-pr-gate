@@ -9,6 +9,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
+from .assertions import find_weakened_assertions
 from .companion import needs_companion_test
 from .coverage_probe import run_python_changed_line_coverage
 from .decisions import CODE_SUFFIXES, NEEDS_REVIEW, REJECTED, explain_diff_size, explain_missing_test
@@ -448,6 +449,18 @@ def validate_pr(
         and not analysis["tautology_hits"]
     ):
         reasons.append("tautological_test")
+    weakened = [
+        {"path": path_b or path_a, **item}
+        for _status, path_a, path_b in changed
+        if is_test_path(path_a) and (path_b or path_a).lower().endswith(".py")
+        for item in find_weakened_assertions(
+            read_blob(repo, base_sha, path_a), read_blob(repo, head_sha, path_b or path_a)
+        )
+    ]
+    if weakened:
+        checks["weakened_assertions"] = weakened
+        review_reasons.append("assertion_weakened")
+
     behaviour_files = [
         p
         for p in dict.fromkeys(changed_source_files)

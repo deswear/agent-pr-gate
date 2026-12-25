@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import ast
+import warnings
 from pathlib import PurePosixPath
 from typing import Optional
 
@@ -23,7 +24,9 @@ def is_doc_path(path_str: str) -> bool:
 
 def _behaviour(source: bytes) -> str:
     """Dump a module's syntax tree without docstrings and without the value of a top-level version string."""
-    tree = ast.parse(source)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")  # odd escapes in the checked code are not our output
+        tree = ast.parse(source)
     for node in ast.walk(tree):
         if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
             first = node.body[0] if node.body else None

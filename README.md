@@ -161,6 +161,7 @@ In `scoped_bugfix` mode the gate looks for the cause before it decides. The repo
 - An accepted change without a new test means the existing tests check those lines. It does not prove that the PR fixed a bug. `--verify-base-revert` rejects such a PR.
 - A limit you set with `--max-diff-lines` is a hard cap on the whole diff.
 - `needs_review` is never an approval: `approved` is `false`, the exit code is `3`, and the GitHub Action fails. Read `verdict` to tell it apart from a rejection.
+- A check in an existing Python test that became weaker while the number of assertions stayed the same goes to review as `assertion_weakened`: for example `assertEqual(x, 5)` changed to `assertTrue(x)`, `==` changed to `in`, or a wider tolerance. The report shows both versions. It only compares checks of the same expression, so it does not catch every trick.
 - Deleted tests, relaxed assertions, edited locked files, protected paths and secrets are always rejected.
 
 ## License

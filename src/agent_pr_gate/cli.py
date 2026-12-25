@@ -12,6 +12,11 @@ from .receipt import load_trusted_locked_hashes, locked_hashes_digest, resolve_c
 __version__ = "0.3.0"
 
 
+def _diff_lines(sign: str, code: str) -> List[str]:
+    """Render code from the PR inside a fenced block that the code itself cannot close."""
+    return [f"  {sign} {line}" for line in code[:300].splitlines()]
+
+
 def _line_list(by_file: Dict[str, List[int]]) -> str:
     return "; ".join(f"{path}: {', '.join(map(str, lines))}" for path, lines in by_file.items())
 
@@ -95,6 +100,13 @@ def render_markdown_summary(result: ValidationResult) -> str:
             f"- **Mutation testing:** `{mut.get('mutants_killed', 0)}/{mut.get('mutants_tested', 0)}` killed "
             f"(changed-line `{mut.get('changed_line_mutants_killed', 0)}/{mut.get('changed_line_mutants_tested', 0)}`)"
         )
+
+    weakened = result.checks.get("weakened_assertions")
+    if weakened:
+        lines += ["", "### Assertions that check less than before", ""]
+        for item in weakened:
+            lines.append(f"- `{item['path']}:{item['line']}` in `{item['test']}`: {item['why']}")
+            lines += ["  ```diff", *_diff_lines("-", item["before"]), *_diff_lines("+", item["after"]), "  ```"]
 
     lines += _render_decisions(result.checks.get("decisions", []))
 
