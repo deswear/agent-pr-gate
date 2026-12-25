@@ -138,6 +138,23 @@ class ExpectedChangeTests(unittest.TestCase):
                 item = res.checks[field][0]
                 self.assertNotEqual(item.get("old_test_on_new_code", item.get("old_check_on_new_code")), "passes", (spec, new))
 
+    def test_moved_helper_and_unrun_test_are_not_held_back(self) -> None:
+        helper = TESTS.replace("class Calc", "def five():\n    return total(5)\n\n\nclass Calc").replace("total(5), 7", "five(), 7")
+        moved = TESTS.replace("from calc import total", "from calc import total, five").replace("total(5), 7", "five() + 0, 7")
+        source = "def total(n):\n    return 2 + n\n\n\ndef five():\n    return total(5)\n"
+        for spec, status in ((SPEC, "passes"), ("other/test_calc.py", "not_run")):
+            _git(self.repo, "checkout", "-q", self.base)
+            self.base = self._commit({spec: helper, "tests/test_more.py": TESTS.replace("CalcTests", "More")})
+            res = self._validate(self._commit({"calc.py": source, spec: moved}), task_file=self.task)
+            self.assertEqual(res.checks["changed_expectations"][0]["old_test_on_new_code"], status)
+            self.assertNotIn("old_check_missing", res.reasons)
+            self.assertNotIn("expected_change", res.checks)
+
+    def test_new_value_in_an_unrun_test_still_needs_a_ruling(self) -> None:
+        self.base = self._commit({"other/test_calc.py": TESTS, "tests/test_calc.py": TESTS})
+        head = self._commit({"calc.py": "def total(n):\n    return 2 + n\n", "other/test_calc.py": TESTS.replace("5), 7", "5), 8")})
+        self.assertIn("expected_change_unconfirmed", self._validate(head, task_file=self.task).reasons)
+
     def test_hidden_new_result_is_still_found(self) -> None:
         head = self._pr(CHANGED, "eight = total(5)\n        self.assertEqual(eight, 8)")
         res = self._validate(head, task_file=self.task)

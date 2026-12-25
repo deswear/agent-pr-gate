@@ -92,7 +92,7 @@ def referee_request(repo: Path, report: Mapping[str, Any], task: str) -> Dict[st
             "old_test": function_source(read_blob(repo, base_sha, item["path"]), item["test"]),
         }
         for item in checks.get("changed_expectations") or []
-        if item["kind"] == "expected_value" and item["exact"] and item.get("old_test_on_new_code") == "fails"
+        if item["kind"] == "expected_value" and item["exact"] and item.get("open")
     ]
     if not questions:
         raise ValueError("the report has no changed expected value to ask about")
