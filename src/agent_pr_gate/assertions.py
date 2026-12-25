@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import ast
+import hashlib
+import textwrap
 import warnings
 from collections import Counter
-from typing import Any, Dict, Iterator, List, NamedTuple, Optional, Tuple
+from typing import Any, Dict, Iterator, List, Mapping, NamedTuple, Optional, Tuple
 
 PRESENCE, PARTIAL, APPROXIMATE, EXACT = range(4)
 STRENGTH_NAMES = {PRESENCE: "any value", PARTIAL: "part of the value", APPROXIMATE: "about the value", EXACT: "exact value"}
@@ -31,6 +33,8 @@ class Check(NamedTuple):
     tolerance: Tuple[Tuple[str, float], ...]
     text: str
     line: int
+    expected: Tuple[str, ...]
+    statement: Optional[ast.stmt]
 
 
 def _call_name(node: ast.AST) -> str:
@@ -50,6 +54,28 @@ def _subjects(*nodes: ast.AST) -> Tuple[str, ...]:
                 out.append(ast.unparse(node))
                 if _call_name(node) == "len" and len(node.args) == 1:  # type: ignore[attr-defined]
                     out.append(ast.unparse(node.args[0]))  # type: ignore[attr-defined]
+    return tuple(out)
+
+
+def _expected(node: ast.AST) -> Tuple[str, ...]:
+    """Return the literals that an assertion compares with, as Python source."""
+    if isinstance(node, ast.Assert):
+        node = node.test
+    if isinstance(node, ast.Call) and _call_name(node) == "asserttrue" and node.args:
+        node = node.args[0]
+    if isinstance(node, ast.Compare):
+        sides: List[ast.AST] = [node.left, *node.comparators]
+    else:
+        sides = list(getattr(node, "args", [])[:2])
+    out: List[str] = []
+    for side in sides:
+        if _call_name(side) == "approx" and side.args:  # type: ignore[attr-defined]
+            side = side.args[0]  # type: ignore[attr-defined]
+        try:
+            ast.literal_eval(side)
+        except (ValueError, TypeError, SyntaxError, MemoryError, RecursionError):
+            continue
+        out.append(ast.unparse(side))
     return tuple(out)
 
 
@@ -84,12 +110,19 @@ def _classify(expr: ast.AST) -> Optional[Tuple[int, Tuple[str, ...], Tuple[Tuple
         return APPROXIMATE, _subjects(*call.args[:2]), _tolerance(call)  # type: ignore[attr-defined]
     if name == "isinstance":
         return PARTIAL, _subjects(*expr.args[:1]), ()  # type: ignore[attr-defined]
+    if isinstance(expr, ast.BoolOp) and isinstance(expr.op, ast.Or):
+        parts = [found for found in map(_classify, expr.values) if found]
+        subjects = tuple(dict.fromkeys(name for found in parts for name in found[1]))
+        return min([PARTIAL, *(found[0] for found in parts)]), subjects, ()  # `x == 7 or x == 8` accepts more than one value
     if isinstance(expr, (ast.BoolOp, ast.UnaryOp, ast.Compare)):
         return None
     return PRESENCE, _subjects(expr), ()
 
 
 def _checks(function: ast.AST) -> Iterator[Check]:
+    statements = {
+        id(part): stmt for stmt in ast.walk(function) if isinstance(stmt, (ast.Assert, ast.Expr)) for part in ast.walk(stmt)
+    }
     for node in ast.walk(function):
         found = None
         if isinstance(node, ast.Assert):
@@ -107,7 +140,7 @@ def _checks(function: ast.AST) -> Iterator[Check]:
             elif name in PARTIAL_CALLS:
                 found = PARTIAL, _subjects(*args[:2]), ()
         if found and found[1]:
-            yield Check(found[0], found[1], found[2], ast.unparse(node), node.lineno)
+            yield Check(found[0], found[1], found[2], ast.unparse(node), node.lineno, _expected(node), statements.get(id(node)))
 
 
 def _functions(source: bytes) -> Dict[str, ast.AST]:
@@ -126,6 +159,18 @@ def _functions(source: bytes) -> Dict[str, ast.AST]:
     return out
 
 
+def _both_versions(base: Optional[bytes], head: Optional[bytes]) -> Iterator[Tuple[str, ast.AST, ast.AST]]:
+    """Yield (name, old function, new function) for each function that exists in both versions."""
+    if base is None or head is None:
+        return
+    try:
+        old, new = _functions(base), _functions(head)
+    except (SyntaxError, ValueError, RecursionError):
+        return
+    for name in sorted(old.keys() & new.keys()):
+        yield name, old[name], new[name]
+
+
 def _is_wider(old: Check, new: Check) -> bool:
     before, after = dict(old.tolerance), dict(new.tolerance)
     return any(
@@ -136,15 +181,9 @@ def _is_wider(old: Check, new: Check) -> bool:
 
 def find_weakened_assertions(base: Optional[bytes], head: Optional[bytes]) -> List[Dict[str, Any]]:
     """Compare each test function that exists in both versions and list checks that became weaker."""
-    if base is None or head is None:
-        return []
-    try:
-        old_functions, new_functions = _functions(base), _functions(head)
-    except (SyntaxError, ValueError, RecursionError):
-        return []
     weakened: List[Dict[str, Any]] = []
-    for name in old_functions.keys() & new_functions.keys():
-        old_checks, new_checks = list(_checks(old_functions[name])), list(_checks(new_functions[name]))
+    for name, old_function, new_function in _both_versions(base, head):
+        old_checks, new_checks = list(_checks(old_function)), list(_checks(new_function))
         kept = Counter(check.text for check in old_checks) & Counter(check.text for check in new_checks)
         removed = [check for check in old_checks if check.text not in kept]
         added = [check for check in new_checks if check.text not in kept]
@@ -169,3 +208,106 @@ def find_weakened_assertions(base: Optional[bytes], head: Optional[bytes]) -> Li
                     }
                 )
     return sorted(weakened, key=lambda item: item["line"])
+
+
+def check_id(path: str, test: str, before: str) -> str:
+    """Name one old check, so that a request, a report and a ruling can refer to it."""
+    return hashlib.sha256("\0".join((path, test, before)).encode("utf-8")).hexdigest()[:16]
+
+
+def _table_rows(function: ast.AST) -> Counter:
+    """Return the literal rows in the decorators of a test, for example the cases of `parametrize`."""
+    rows: Counter = Counter()
+    for decorator in getattr(function, "decorator_list", []):
+        for arg in getattr(decorator, "args", []):
+            if isinstance(arg, (ast.List, ast.Tuple, ast.Set)):
+                rows.update(ast.unparse(row) for row in arg.elts)
+    return rows
+
+
+def find_changed_expectations(base: Optional[bytes], head: Optional[bytes]) -> List[Dict[str, Any]]:
+    """List old checks that are as strict as before with another expected value, or that are gone."""
+    weakened = {(item["test"], item["before"]) for item in find_weakened_assertions(base, head)}
+    out: List[Dict[str, Any]] = []
+    for name, old_function, new_function in _both_versions(base, head):
+        new_checks = list(_checks(new_function))
+        texts = Counter(check.text for check in new_checks)
+        for old in _checks(old_function):
+            if texts[old.text]:
+                texts[old.text] -= 1
+                continue
+            if (name, old.text) in weakened:
+                continue
+            same = [check for check in new_checks if check.subjects == old.subjects and check.strength >= old.strength]
+            if any(set(old.expected) <= set(check.expected) for check in same):
+                continue  # the same check, written in another way
+            new = same[0] if same else None
+            out.append(
+                {
+                    "kind": "expected_value" if new else "check_gone",
+                    "test": name,
+                    "line": new.line if new else getattr(new_function, "lineno", 1),
+                    "before": old.text,
+                    "after": new.text if new else None,
+                    "old_expected": list(old.expected),
+                    "new_expected": list(new.expected) if new else [],
+                    "exact": bool(new and new.strength >= APPROXIMATE),
+                }
+            )
+        for row in (_table_rows(old_function) - _table_rows(new_function)).keys():
+            out.append(
+                {
+                    "kind": "test_data",
+                    "test": name,
+                    "line": getattr(new_function, "lineno", 1),
+                    "before": row,
+                    "after": None,
+                    "old_expected": [],
+                    "new_expected": [],
+                    "exact": False,
+                }
+            )
+    return sorted(out, key=lambda item: item["line"])
+
+
+def put_old_check_back(base: bytes, head: bytes, item: Mapping[str, Any]) -> Optional[bytes]:
+    """Return the new test file with one weakened check replaced by the old one, or None if that is not possible."""
+    for name, old_function, new_function in _both_versions(base, head):
+        if name != item["test"]:
+            continue
+        old = next((c.statement for c in _checks(old_function) if c.text == item["before"] and c.statement), None)
+        new = next((c.statement for c in _checks(new_function) if c.text == item["after"] and c.statement), None)
+        if old is None or new is None:
+            return None
+        lines = head.decode("utf-8").splitlines(keepends=True)
+        first, last = new.lineno - 1, new.end_lineno or new.lineno
+        indent = lines[first][: len(lines[first]) - len(lines[first].lstrip())]
+        if len(indent.encode("utf-8")) != new.col_offset:
+            return None  # another statement stands on the same line
+        lines[first:last] = [textwrap.indent(ast.unparse(old), indent) + "\n"]
+        return "".join(lines).encode("utf-8")
+    return None
+
+
+def still_checked(head: Optional[bytes], test: str, before: str) -> bool:
+    """Tell whether a test still checks the expression of an old check, at least as strictly."""
+    if head is None:
+        return False
+    try:
+        function = _functions(head).get(test)
+        old = next(iter(_checks(ast.parse(before))), None)
+    except (SyntaxError, ValueError, RecursionError):
+        return False
+    if function is None or old is None:
+        return False
+    return any(
+        check.subjects == old.subjects
+        and (check.strength > old.strength or check.strength == old.strength and not _is_wider(old, check))
+        for check in _checks(function)
+    )
+
+
+def function_source(source: Optional[bytes], test: str) -> str:
+    """Return the source of one test function, with its decorators."""
+    function = _functions(source or b"").get(test)
+    return ast.unparse(function) if function is not None else ""

@@ -43,7 +43,7 @@ class WeakenedAssertionTests(unittest.TestCase):
         ):
             self.assertEqual(_weakened(before, after), [], (before, after))
 
-    def test_gate_sends_the_change_to_a_person(self) -> None:
+    def test_gate_rejects_the_change(self) -> None:
         tmp = Path(tempfile.mkdtemp(prefix="agent_pr_gate_assertions_"))
         try:
             repo = tmp / "repo"
@@ -66,7 +66,8 @@ class WeakenedAssertionTests(unittest.TestCase):
             res = validate_pr(repo, base, head, cmd, flaky_runs=1, enable_mutation=False)
         finally:
             force_rmtree(tmp)
-        self.assertEqual((res.verdict, res.reasons, res.review_reasons), ("needs_review", [], ["assertion_weakened"]))
+        self.assertEqual((res.verdict, res.reasons, res.review_reasons), ("rejected", ["assertion_weakened"], []))
+        self.assertEqual(res.checks["weakened_assertions"][0]["old_check_on_new_code"], "fails")
         summary = render_markdown_summary(res)
         self.assertIn("- self.assertEqual(price(20), 40)", summary)
         self.assertIn("+ self.assertTrue(price(20))", summary)

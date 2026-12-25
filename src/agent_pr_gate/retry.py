@@ -5,7 +5,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Dict, List, Mapping
 
-from .git_ops import parse_name_status, run_git
+from .assertions import still_checked
+from .git_ops import parse_name_status, read_blob, run_git
 from .patterns import is_test_path
 
 DEFAULT_MAX_ATTEMPTS = 3
@@ -19,18 +20,32 @@ TEST_GAP_REASONS = {
     "mutation_not_killed",
 }
 UNMEASURABLE = {"measurement_failed", "timed_out", "unsupported_runner"}
-REQUIREMENTS = [
-    "Change test files only. The source code must stay exactly as it is in source_sha.",
+CHECK_REASONS = {"assertion_weakened", "old_check_missing"}
+# Doubt keeps the old code and the old tests. Nobody has to wait for a person.
+REFUSED_REASONS = {
+    "expected_change_in_sensitive_path",
+    "expected_change_not_reversible",
+    "expected_change_refused",
+    "expected_change_too_large",
+    "revert_rehearsal_failed",
+}
+TESTS_ONLY = "Change test files only. The source code must stay exactly as it is in source_sha."
+TEST_REQUIREMENTS = [
     "The new test must fail when the changed source files are put back to base_sha, and pass on the new code.",
     "The tests must run every line in lines_not_run_by_tests.",
     "A test must fail when a line in lines_run_but_not_checked is broken.",
-    "Do not delete, skip or weaken existing tests.",
-    "If the change does not alter behaviour, no such test exists. Say so and leave it to a person.",
+    "If the change does not alter behaviour, no such test exists. Say so instead of writing one.",
 ]
+RESTORE = "checks_to_restore: the old check still passes on the new code. Put it back exactly as it was."
+REWRITE = (
+    "checks_to_rewrite: the old check no longer passes. If the task does not ask for another result, the code is wrong: fix it "
+    "and put the old check back. If the task asks for it, write a check that is as strict as the old one, with one exact value."
+)
+NO_WEAKENING = "Do not delete, skip or weaken existing tests."
 
 
 def next_step(report: Mapping[str, Any], attempt: int = 1, max_attempts: int = DEFAULT_MAX_ATTEMPTS) -> Dict[str, Any]:
-    """Turn a report into one action: `none`, `add_test` (a request for the agent) or `ask_human`."""
+    """Turn a report into one action: `none`, `ask_agent`, `ask_referee`, `reject` or `ask_human`."""
     if attempt < 1 or max_attempts < 1:
         raise ValueError("attempt and max_attempts must be at least 1")
     if report.get("approved") is True:
@@ -41,35 +56,66 @@ def next_step(report: Mapping[str, Any], attempt: int = 1, max_attempts: int = D
     result: Dict[str, Any] = {"action": "ask_human", "open_reasons": open_reasons}
     if not receipt.get("base_sha") or not receipt.get("head_sha"):
         raise ValueError("the report has no base and head commit")
-    other = [reason for reason in open_reasons if reason not in TEST_GAP_REASONS]
+    refused = [reason for reason in open_reasons if reason in REFUSED_REASONS]
+    if refused:
+        return {**result, "action": "reject", "why": f"the old code and tests stay: {', '.join(refused)}"}
+    known = TEST_GAP_REASONS | CHECK_REASONS | {"expected_change_unconfirmed"}
+    other = [reason for reason in open_reasons if reason not in known]
     if other or not open_reasons:
         return {**result, "why": f"a new test cannot settle: {', '.join(other) or 'unknown reason'}"}
+    if open_reasons == ["expected_change_unconfirmed"]:
+        return {**result, "action": "ask_referee", "why": "an existing test now expects another result"}
     coverage = checks.get("changed_line_coverage") or {}
-    if coverage.get("status") in UNMEASURABLE:
+    earlier = checks.get("answer_to_request") or {}  # what an earlier request asked for stays asked
+    needs_failing_test = any(reason in TEST_GAP_REASONS for reason in open_reasons) or bool(earlier.get("needs_failing_test"))
+    if needs_failing_test and coverage.get("status") in UNMEASURABLE:
         return {**result, "why": "the gate cannot measure which changed lines the tests run"}
     if attempt > max_attempts:
-        return {**result, "why": f"the test is still missing after {max_attempts} attempts"}
+        return {**result, "action": "reject", "why": f"not solved after {max_attempts} attempts, so the old code and tests stay"}
     gap = next((d for d in checks.get("decisions") or [] if d.get("topic") == "missing_test"), {})
+    weakened = checks.get("weakened_assertions") or []
+    fields = ("path", "test", "before", "after")
+    restore = [{k: w[k] for k in fields} for w in weakened if w.get("old_check_on_new_code") == "passes"]
+    rewrite = [{k: w[k] for k in fields} for w in weakened if w.get("old_check_on_new_code") != "passes"]
+    if "old_check_missing" in open_reasons:
+        rewrite += [
+            {k: item[k] for k in fields}
+            for item in checks.get("changed_expectations") or []
+            if item["kind"] != "expected_value" or not item["exact"] or len(item["new_expected"]) != 1
+        ]
+    asked = {(item["path"], item["test"], item["before"]) for item in [*restore, *rewrite]}
+    for target, key in ((restore, "checks_to_restore"), (rewrite, "checks_to_rewrite")):
+        target += [i for i in earlier.get(key) or [] if (i["path"], i["test"], i["before"]) not in asked]
+    requirements = [
+        *([] if rewrite else [TESTS_ONLY]),
+        *(TEST_REQUIREMENTS if needs_failing_test else []),
+        *([RESTORE] if restore else []),
+        *([REWRITE] if rewrite else []),
+        NO_WEAKENING,
+    ]
     return {
-        "action": "add_test",
-        "why": gap.get("why") or "the tests do not prove the change",
+        "action": "ask_agent",
+        "why": gap.get("why") if needs_failing_test and gap.get("why") else "the tests do not prove the change",
         "attempt": attempt,
         "max_attempts": max_attempts,
         "base_sha": receipt["base_sha"],
         "source_sha": receipt["head_sha"],
         "open_reasons": open_reasons,
+        "needs_failing_test": needs_failing_test,
         "lines_not_run_by_tests": gap.get("lines_not_run_by_tests") or coverage.get("uncovered_by_file") or {},
         "lines_run_but_not_checked": gap.get("lines_run_but_not_checked") or {},
         "files_without_proof": gap.get("files_without_proof") or [],
-        "requirements": REQUIREMENTS,
+        "checks_to_restore": restore,
+        "checks_to_rewrite": rewrite,
+        "requirements": requirements,
     }
 
 
 def check_answer(repo: Path, request: Mapping[str, Any], base_sha: str, head_sha: str) -> Dict[str, Any]:
-    """Check that an answer to an `add_test` request is for the same change and touches only tests."""
+    """Check that an answer to an `ask_agent` request is for the same change and does what was asked."""
     source_sha = request.get("source_sha")
-    if request.get("action") != "add_test" or not isinstance(source_sha, str) or not isinstance(request.get("base_sha"), str):
-        raise ValueError("not an add_test request")
+    if request.get("action") != "ask_agent" or not isinstance(source_sha, str) or not isinstance(request.get("base_sha"), str):
+        raise ValueError("not an ask_agent request")
     problems: List[str] = []
     outside: List[str] = []
     if request["base_sha"] != base_sha:
@@ -77,6 +123,21 @@ def check_answer(repo: Path, request: Mapping[str, Any], base_sha: str, head_sha
     changed = parse_name_status(run_git(repo, ["diff", "--name-status", source_sha, head_sha, "--"]))
     for _status, path_a, path_b in changed:
         outside.extend(p for p in (path_a, path_b) if p and not is_test_path(p))
-    if outside:
+    if outside and not request.get("checks_to_rewrite"):  # there the code itself may be the mistake
         problems.append("request_source_changed")
-    return {"problems": problems, "source_sha": source_sha, "non_test_files_changed": sorted(set(outside))}
+    missing = [
+        item
+        for item in [*(request.get("checks_to_restore") or []), *(request.get("checks_to_rewrite") or [])]
+        if not still_checked(read_blob(repo, head_sha, item["path"]), item["test"], item["before"])
+    ]
+    if missing:
+        problems.append("old_check_missing")
+    return {
+        "problems": problems,
+        "checks_missing": missing,
+        "checks_to_restore": request.get("checks_to_restore") or [],
+        "checks_to_rewrite": request.get("checks_to_rewrite") or [],
+        "needs_failing_test": bool(request.get("needs_failing_test", True)),
+        "source_sha": source_sha,
+        "non_test_files_changed": sorted(set(outside)),
+    }

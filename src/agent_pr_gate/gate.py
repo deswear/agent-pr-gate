@@ -4,15 +4,26 @@ import hashlib
 import os
 import re
 import shlex
+import subprocess
 import tempfile
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
-from .assertions import find_weakened_assertions
+from .assertions import check_id, find_changed_expectations, find_weakened_assertions, put_old_check_back
 from .companion import needs_companion_test
 from .coverage_probe import run_python_changed_line_coverage
 from .decisions import ACCEPTED, CODE_SUFFIXES, NEEDS_REVIEW, REJECTED, explain_diff_size, explain_missing_test
+from .expected_change import (
+    MAX_SOURCE_FILES,
+    MAX_SOURCE_LINES,
+    irreversible_paths,
+    judge,
+    load_task_text,
+    rehearse_revert,
+    sensitive_paths,
+    source_size,
+)
 from .git_ops import (
     checkout_clean,
     clone_isolated_repo,
@@ -41,6 +52,7 @@ from .patterns import (
 from .receipt import load_trusted_locked_hashes, locked_hashes_digest, resolve_commit
 from .retry import check_answer
 
+MAX_OLD_CHECKS = 5  # each one is a full run of the tests
 VALID_MODES: Tuple[str, ...] = (
     "test_only",
     "lint_only",
@@ -298,6 +310,11 @@ def validate_pr(
     mutation_time_budget_s: float = 90.0,
     locked_hashes_file: Optional[Path | str] = None,
     answer_to: Optional[Mapping[str, Any]] = None,
+    task_file: Optional[Path | str] = None,
+    ruling: Optional[Mapping[str, Any]] = None,
+    author_model: Optional[str] = None,
+    sensitive_path_globs: Optional[Sequence[str]] = None,
+    max_expected_change_lines: int = MAX_SOURCE_LINES,
 ) -> ValidationResult:
     """Run deterministic verification gates on a git diff between base_ref and head_ref.
 
@@ -343,11 +360,13 @@ def validate_pr(
         "locked_hashes_source": locked_source,
     }
 
+    needs_failing_test = False
     if answer_to is not None:
         answer = check_answer(repo, answer_to, base_sha, head_sha)
         checks["answer_to_request"] = answer
         reasons.extend(answer["problems"])
-        verify_base_revert = True  # the new test has to fail without the change
+        needs_failing_test = answer["needs_failing_test"]
+        verify_base_revert = verify_base_revert or needs_failing_test  # the new test has to fail without the change
 
     name_status_raw = run_git(repo, ["diff", "--name-status", base_sha, head_sha])
     changed = parse_name_status(name_status_raw)
@@ -457,17 +476,43 @@ def validate_pr(
         and not analysis["tautology_hits"]
     ):
         reasons.append("tautological_test")
-    weakened = [
-        {"path": path_b or path_a, **item}
-        for _status, path_a, path_b in changed
-        if is_test_path(path_a) and (path_b or path_a).lower().endswith(".py")
-        for item in find_weakened_assertions(
-            read_blob(repo, base_sha, path_a), read_blob(repo, head_sha, path_b or path_a)
-        )
-    ]
+    weakened: List[Dict[str, Any]] = []
+    expectations: List[Dict[str, Any]] = []
+    for _status, path_a, path_b in changed:
+        path_new = path_b or path_a
+        if not is_test_path(path_a) or not path_new.lower().endswith(".py"):
+            continue
+        old_blob, new_blob = read_blob(repo, base_sha, path_a), read_blob(repo, head_sha, path_new)
+        for item in find_weakened_assertions(old_blob, new_blob):
+            weakened.append({"path": path_new, "base_path": path_a, "old_check_on_new_code": "not_run", **item})
+        for item in find_changed_expectations(old_blob, new_blob):
+            expectations.append({"path": path_new, "base_path": path_a, "id": check_id(path_new, item["test"], item["before"]), **item})
     if weakened:
         checks["weakened_assertions"] = weakened
-        review_reasons.append("assertion_weakened")
+        reasons.append("assertion_weakened")
+    rehearse = False
+    if expectations:
+        checks["changed_expectations"] = expectations
+        # Only a caller that has no person in the loop needs proof. Everyone else gets the list in the report.
+        if task_file is not None or ruling is not None or (answer_to or {}).get("checks_to_rewrite"):
+            paths = list(dict.fromkeys(p for _status, a, b in changed for p in (a, b) if p))
+            sensitive, irreversible = sensitive_paths(paths, sensitive_path_globs), irreversible_paths(paths)
+            changed_lines, files = source_size(repo, base_sha, head_sha)
+            limits: Dict[str, Any] = {"source_lines": changed_lines, "source_files": len(files)}
+            if sensitive:
+                reasons.append("expected_change_in_sensitive_path")
+                limits["sensitive_paths"] = sensitive
+            if irreversible:
+                reasons.append("expected_change_not_reversible")
+                limits["irreversible_paths"] = irreversible
+            if changed_lines > max_expected_change_lines or len(files) > MAX_SOURCE_FILES:
+                reasons.append("expected_change_too_large")
+            task = load_task_text(repo, task_file, base_sha, head_sha) if task_file is not None else None
+            problem, results = judge(expectations, task, ruling, base_sha, author_model)
+            if problem:
+                reasons.append(problem)
+            checks["expected_change"] = {**limits, "rulings": results}
+            rehearse = True
 
     behaviour_files = [
         p
@@ -483,7 +528,7 @@ def validate_pr(
         enable_mutation = enable_mutation and bool(mutation_targets)
     explain_test_gap = False
     if mode in ("scoped_bugfix", "feature_tdd", "product_feature") and source_touched and analysis["added_asserts"] == 0:
-        if mode == "scoped_bugfix" and behaviour_files and answer_to is None:
+        if mode == "scoped_bugfix" and behaviour_files and not needs_failing_test:
             explain_test_gap = True  # decided below, once coverage and mutation have run
         else:
             reasons.append("missing_companion_test")
@@ -544,6 +589,14 @@ def validate_pr(
                 checks["locked_harness_tampered"] = tampered
                 reasons.append("locked_harness_tampered")
 
+        if rehearse:
+            rehearsal_dir = tmp_parent / "rehearsal"
+            clone_isolated_repo(repo, rehearsal_dir, base_sha, head_sha)
+            rehearsal = rehearse_revert(rehearsal_dir, base_sha, head_sha, test_cmd, scrubbed_env, test_timeout_s)
+            checks["expected_change"]["revert_rehearsal"] = rehearsal
+            if not rehearsal["ok"]:
+                reasons.append("revert_rehearsal_failed")
+
         if build_cmd:
             b_rc, b_out = run_command(build_cmd, checkout_dir, scrubbed_env, timeout_s=test_timeout_s)
             checks["build_rc"] = b_rc
@@ -601,6 +654,20 @@ def validate_pr(
                 }
         else:
             checks["failure_kind"] = "passed"
+            for item in weakened[:MAX_OLD_CHECKS]:
+                spliced = put_old_check_back(
+                    read_blob(repo, base_sha, item["base_path"]) or b"", read_blob(repo, head_sha, item["path"]) or b"", item
+                )
+                if spliced is None:
+                    continue
+                (checkout_dir / item["path"]).write_bytes(spliced)
+                try:
+                    old_rc, _ = run_command(test_cmd, checkout_dir, scrubbed_env, timeout_s=test_timeout_s)
+                    item["old_check_on_new_code"] = "passes" if old_rc == 0 else "fails"
+                except subprocess.TimeoutExpired:
+                    pass
+                finally:
+                    checkout_clean(checkout_dir, head_sha)
             if check_base_test_regression:
                 head_static_defs = count_static_test_defs(checkout_dir)
                 head_summary = parse_test_summary(last_out)
@@ -720,7 +787,7 @@ def validate_pr(
             ),
             "missing_companion_test",
         )
-    elif answer_to is not None and behaviour_files:
+    elif needs_failing_test and behaviour_files:
         # The new test already failed without the change, so only the lines it leaves open matter here.
         gap = explain_missing_test(
             behaviour_files, checks.get("changed_line_coverage"), checks.get("mutation"), min_changed_line_coverage

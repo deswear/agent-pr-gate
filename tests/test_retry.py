@@ -54,7 +54,7 @@ class RetryTests(unittest.TestCase):
 
     def test_request_names_the_open_lines_and_a_real_test_settles_it(self) -> None:
         request = self._request()
-        self.assertEqual((request["action"], request["source_sha"]), ("add_test", self.head))
+        self.assertEqual((request["action"], request["source_sha"]), ("ask_agent", self.head))
         self.assertEqual(request["lines_not_run_by_tests"], {"calc.py": [5]})
         res = self._answer(request, "self.assertEqual(price(-5), 0)")
         self.assertEqual(res.verdict, "approved", (res.reasons, res.review_reasons, res.checks.get("decisions")))
@@ -85,11 +85,11 @@ class RetryTests(unittest.TestCase):
         res = self._answer({**request, "base_sha": self.head}, "self.assertEqual(price(-6), 0)")
         self.assertIn("request_base_mismatch", res.reasons)
 
-    def test_a_person_decides_after_the_last_attempt_or_for_other_findings(self) -> None:
+    def test_last_attempt_rejects_and_other_findings_go_to_a_person(self) -> None:
         report = self._validate(self.head).to_dict()
-        self.assertEqual(next_step(report, attempt=3)["action"], "add_test")
-        self.assertEqual(next_step(report, attempt=4)["action"], "ask_human")
-        for reason in ("test_deleted", "assert_relaxed", "assertion_weakened", "flaky_or_failing_test"):
+        self.assertEqual(next_step(report, attempt=3)["action"], "ask_agent")
+        self.assertEqual(next_step(report, attempt=4)["action"], "reject")
+        for reason in ("test_deleted", "assert_relaxed", "flaky_or_failing_test"):
             self.assertEqual(next_step({**report, "review_reasons": [reason]})["action"], "ask_human", reason)
 
     def test_cli_round_trip(self) -> None:
