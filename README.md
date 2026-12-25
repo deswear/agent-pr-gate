@@ -75,6 +75,7 @@ Exit codes:
 - `0`: PR approved (all enabled gates passed)
 - `1`: PR rejected (one or more gates failed)
 - `2`: Invalid CLI arguments, missing files, or execution error
+- `3`: Needs human review (nothing failed, but the gate could not settle a question on its own)
 
 ### 3. Check a saved report before relying on it
 
@@ -143,10 +144,24 @@ jobs:
 
 - `test_only`: Only test files may change; rejects source edits, deleted tests, and assertion-free test additions.
 - `lint_only`: Formatting/lint-only diff constrained by diff-line budget (default `200`).
-- `scoped_bugfix`: Targeted fix constrained by diff-line budget (default `250`), optional `allowed_source_paths`, companion test assertions, changed-line coverage, and mutation checks. A PR that changes only docs (`.md`, `.rst`, `.adoc`, license and changelog files, images and notebooks under `docs/`) or only comments, docstrings and the version string of Python files needs no new test; the existing tests still have to pass. If your Markdown files drive behaviour, such as prompts, protect them with `--extra-protected-path`.
+- `scoped_bugfix`: Targeted fix constrained by diff-line budget (default `250`), optional `allowed_source_paths`, changed-line coverage, and mutation checks. A missing test or a large diff is [decided by its cause](#large-diffs-and-missing-tests). A PR that changes only docs (`.md`, `.rst`, `.adoc`, license and changelog files, images and notebooks under `docs/`) or only comments, docstrings and the version string of Python files needs no new test; the existing tests still have to pass. If your Markdown files drive behaviour, such as prompts, protect them with `--extra-protected-path`.
 - `feature_tdd`: Feature implementation with locked harness configs, required source + companion test changes, and diff-line budget (default `400`).
 - `product_feature`: Larger feature budget (default `650`) with the same TDD, allowlist, and harness protections.
 - `readonly`: Always rejects (`readonly_write_forbidden`) for read-only audit/review stages.
+
+### Large diffs and missing tests
+
+In `scoped_bugfix` mode the gate looks for the cause before it decides. The report shows the cause and the outcome.
+
+| Finding | Accepted | Needs review | Rejected |
+| --- | --- | --- | --- |
+| No new test assertion | Existing tests run every changed Python line and catch every deliberate break the gate made in them, with at least one break caught in each changed file | Only part of that holds, or the change cannot be measured (other languages, mutation turned off) | Existing tests run too few of the changed lines, or notice none of the breaks |
+| Diff over 250 lines | At most 250 lines are outside tests, docs and comments | At most 250 lines are new or edited code, and the rest is moved, generated or data | More than 250 lines are new or edited code |
+
+- An accepted change without a new test means the existing tests check those lines. It does not prove that the PR fixed a bug. `--verify-base-revert` rejects such a PR.
+- A limit you set with `--max-diff-lines` is a hard cap on the whole diff.
+- `needs_review` is never an approval: `approved` is `false`, the exit code is `3`, and the GitHub Action fails. Read `verdict` to tell it apart from a rejection.
+- Deleted tests, relaxed assertions, edited locked files, protected paths and secrets are always rejected.
 
 ## License
 

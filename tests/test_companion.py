@@ -76,12 +76,12 @@ class CompanionGateTests(unittest.TestCase):
     def test_code_hidden_in_a_docs_pr_still_needs_a_test(self) -> None:
         head = self._commit({"calc.py": SOURCE.replace("x * 2", "x + x"), "README.md": "new\n"})
         res = self._validate(head, enable_mutation=False)
-        self.assertIn("missing_companion_test", res.reasons)
+        self.assertIn("missing_companion_test", res.review_reasons)
         self.assertNotIn("no_test_needed", res.checks)
 
     def test_docs_pr_keeps_the_other_guards(self) -> None:
         head = self._commit({"README.md": "new\n" * 300})
-        self.assertEqual(self._validate(head).reasons, ["diff_too_large"])
+        self.assertEqual(self._validate(head, max_diff_lines=250).reasons, ["diff_too_large"])
         head = self._commit({"README.md": "new\n"})
         res = self._validate(head, allowed_source_paths=["src/**"])
         self.assertEqual(res.reasons, ["source_outside_allowlist"])

@@ -263,7 +263,7 @@ class ValidatorAdversarialTests(unittest.TestCase):
 
         def _missing_test(r: Path) -> None:
             (r / "calc.py").write_text(
-                "def add(a, b):\n    return a + b\n\ndef is_positive(n):\n    return (n or 0) > 0\n",
+                "def add(a, b):\n    return a + b\n\ndef is_positive(n):\n    return n > 0\n\ndef double(n):\n    return n * 2\n",
                 encoding="utf-8",
             )
 
@@ -286,7 +286,7 @@ class ValidatorAdversarialTests(unittest.TestCase):
         self.assertIn("protected_path_modified", res_prot.reasons)
 
         def _too_big(r: Path) -> None:
-            big_lines = "\n".join(f"    # line {i}" for i in range(260))
+            big_lines = "\n".join(f"    v{i} = a + {i}" for i in range(260))
             (r / "calc.py").write_text(
                 f"def add(a, b):\n{big_lines}\n    return a + b\n\ndef is_positive(n):\n    return n > 0\n",
                 encoding="utf-8",

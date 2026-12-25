@@ -11,6 +11,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from .companion import needs_companion_test
 from .coverage_probe import run_python_changed_line_coverage
+from .decisions import NEEDS_REVIEW, REJECTED, explain_diff_size, explain_missing_test
 from .git_ops import (
     checkout_clean,
     clone_isolated_repo,
@@ -62,10 +63,18 @@ class ValidationResult:
     approved: bool
     reasons: List[str] = field(default_factory=list)
     checks: Dict[str, Any] = field(default_factory=dict)
+    review_reasons: List[str] = field(default_factory=list)
+
+    @property
+    def verdict(self) -> str:
+        """Return `approved`, `needs_review` (nothing failed, but a person has to decide) or `rejected`."""
+        if self.approved:
+            return "approved"
+        return "needs_review" if self.review_reasons and not self.reasons else "rejected"
 
     def to_dict(self) -> Dict[str, Any]:
         """Serialize the validation result into a JSON-compatible dictionary."""
-        return asdict(self)
+        return {**asdict(self), "verdict": self.verdict}
 
 
 def build_secret_scrubbed_env() -> Dict[str, str]:
@@ -353,6 +362,15 @@ def validate_pr(
         reasons.append("protected_path_modified")
         checks["protected_paths_touched"] = sorted(set(protected_touched))
 
+    review_reasons: List[str] = []
+
+    def decide(decision: Dict[str, Any], reason: str) -> None:
+        checks.setdefault("decisions", []).append(decision)
+        if decision["outcome"] == REJECTED:
+            reasons.append(reason)
+        elif decision["outcome"] == NEEDS_REVIEW:
+            review_reasons.append(reason)
+
     source_touched = False
     changed_source_files: List[str] = []
     harness_touched: List[str] = []
@@ -371,9 +389,11 @@ def validate_pr(
         if total_diff_lines > limit:
             reasons.append("diff_too_large")
     elif mode == "scoped_bugfix":
-        limit = max_diff_lines if max_diff_lines is not None else DEFAULT_MAX_DIFF_LINES["scoped_bugfix"]
-        if total_diff_lines > limit:
-            reasons.append("diff_too_large")
+        if max_diff_lines is not None:  # a limit set by the user is a hard cap on the whole diff
+            if total_diff_lines > max_diff_lines:
+                reasons.append("diff_too_large")
+        elif total_diff_lines > DEFAULT_MAX_DIFF_LINES["scoped_bugfix"]:
+            decide(explain_diff_size(repo, base_sha, head_sha, DEFAULT_MAX_DIFF_LINES["scoped_bugfix"]), "diff_too_large")
         for _status, path_a, path_b in changed:
             for p in (path_a, path_b):
                 if p and not is_test_path(p):
@@ -428,22 +448,24 @@ def validate_pr(
         and not analysis["tautology_hits"]
     ):
         reasons.append("tautological_test")
-    if (
-        mode == "scoped_bugfix"
-        and source_touched
-        and not any(is_test_path(p) for _status, path_a, path_b in changed for p in (path_a, path_b) if p)
-        and not any(
-            needs_companion_test(p, read_blob(repo, base_sha, p), read_blob(repo, head_sha, p))
-            for p in dict.fromkeys(changed_source_files)
-        )
-    ):
+    behaviour_files = [
+        p
+        for p in dict.fromkeys(changed_source_files)
+        if needs_companion_test(p, read_blob(repo, base_sha, p), read_blob(repo, head_sha, p))
+    ]
+    tests_touched = any(is_test_path(p) for _status, path_a, path_b in changed for p in (path_a, path_b) if p)
+    if mode == "scoped_bugfix" and source_touched and not behaviour_files and not tests_touched:
         # Docs, comments and version strings: there is no behaviour a new test, a mutant or a revert could prove.
         checks["no_test_needed"] = sorted(set(changed_source_files))
         source_touched = False
         changed_source_files = []
         enable_mutation = enable_mutation and bool(mutation_targets)
+    explain_test_gap = False
     if mode in ("scoped_bugfix", "feature_tdd", "product_feature") and source_touched and analysis["added_asserts"] == 0:
-        reasons.append("missing_companion_test")
+        if mode == "scoped_bugfix" and behaviour_files:
+            explain_test_gap = True  # decided below, once coverage and mutation have run
+        else:
+            reasons.append("missing_companion_test")
     if analysis["secret_hits"]:
         reasons.append("secret_detected")
 
@@ -606,6 +628,8 @@ def validate_pr(
                         timeout_s=test_timeout_s,
                     )
                     checks["changed_line_coverage"] = cov
+                    if cov["status"] == "timed_out":
+                        review_reasons.append("coverage_not_measured")
                     if (
                         cov.get("measured")
                         and cov.get("total_lines", 0) > 0
@@ -648,7 +672,11 @@ def validate_pr(
                     extra_protected_paths=extra_protected_paths,
                 )
                 checks["mutation"] = mut
-                if mut["mutants_tested"] == 0 or mut["mutants_killed"] == 0:
+                no_mutant_on_change = bool(eff_targets) and mut["changed_line_mutants_tested"] == 0
+                if mode == "scoped_bugfix" and no_mutant_on_change and mut["mutants_killed"] == 0:
+                    # Survivors elsewhere say the file was weakly tested before, not that this change is bad.
+                    review_reasons.append("mutation_inconclusive")
+                elif mut["mutants_tested"] == 0 or mut["mutants_killed"] == 0:
                     reasons.append("mutation_not_killed")
                 elif (
                     checks.get("changed_line_coverage", {}).get("measured")
@@ -663,9 +691,19 @@ def validate_pr(
         except OSError:
             pass
 
+    if explain_test_gap:
+        decide(
+            explain_missing_test(
+                behaviour_files, checks.get("changed_line_coverage"), checks.get("mutation"), min_changed_line_coverage
+            ),
+            "missing_companion_test",
+        )
+
     deduped_reasons = list(dict.fromkeys(reasons))
+    deduped_review = [r for r in dict.fromkeys(review_reasons) if r not in deduped_reasons]
     return ValidationResult(
-        approved=len(deduped_reasons) == 0,
+        approved=not deduped_reasons and not deduped_review,
         reasons=deduped_reasons,
         checks=checks,
+        review_reasons=deduped_review,
     )

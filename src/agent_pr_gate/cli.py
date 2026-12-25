@@ -12,13 +12,41 @@ from .receipt import load_trusted_locked_hashes, locked_hashes_digest, resolve_c
 __version__ = "0.2.0"
 
 
+def _line_list(by_file: Dict[str, List[int]]) -> str:
+    return "; ".join(f"{path}: {', '.join(map(str, lines))}" for path, lines in by_file.items())
+
+
+def _render_decisions(decisions: Sequence[Dict[str, Any]]) -> List[str]:
+    """Render why a large diff or a missing test was accepted, rejected or sent to a person."""
+    lines: List[str] = []
+    for item in decisions:
+        title = "Large diff" if item["topic"] == "diff_size" else "No new test"
+        lines += ["", f"### {title}: {item['outcome'].replace('_', ' ')}", "", item["why"][0].upper() + item["why"][1:] + "."]
+        if item["topic"] == "diff_size":
+            lines += ["", "| File | Changed lines | Moved | Kind |", "| --- | --- | --- | --- |"]
+            for entry in item["files"][:20]:
+                path = entry["path"].replace("|", "\\|")
+                lines.append(f"| `{path}` | {entry['lines']} | {entry.get('moved_lines', 0)} | {entry['kind'].replace('_', ' ')} |")
+            if len(item["files"]) > 20:
+                lines += ["", f"{len(item['files']) - 20} smaller files are listed in the JSON report."]
+            continue
+        lines.append("")
+        if item["lines_not_run_by_tests"]:
+            lines.append(f"- Lines no test runs: `{_line_list(item['lines_not_run_by_tests'])}`")
+        if item["lines_run_but_not_checked"]:
+            lines.append(f"- Lines that can break without a test failing: `{_line_list(item['lines_run_but_not_checked'])}`")
+        if item["files_without_proof"]:
+            lines.append(f"- Files where the gate could not test a deliberate break: `{', '.join(item['files_without_proof'])}`")
+    return lines
+
+
 def _locked_change_status(change: Dict[str, Any]) -> str:
     return "matches the lock" if change["head_matches_lock"] else "does not match the lock"
 
 
 def render_markdown_summary(result: ValidationResult) -> str:
     """Render a concise Markdown summary suitable for GitHub Actions step summaries."""
-    status = "APPROVED" if result.approved else "REJECTED"
+    status = result.verdict.upper().replace("_", " ")
     lines: List[str] = [
         f"## agent-pr-gate: {status}",
         "",
@@ -34,6 +62,8 @@ def render_markdown_summary(result: ValidationResult) -> str:
         lines.append(f"- **Rejection reasons:** {', '.join(f'`{r}`' for r in result.reasons)}")
     else:
         lines.append("- **Rejection reasons:** none")
+    if result.review_reasons:
+        lines.append(f"- **A person has to decide on:** {', '.join(f'`{r}`' for r in result.review_reasons)}")
 
     if "no_test_needed" in result.checks:
         lines.append("- **Companion test:** not needed, only docs, comments or version strings changed")
@@ -66,6 +96,8 @@ def render_markdown_summary(result: ValidationResult) -> str:
             f"(changed-line `{mut.get('changed_line_mutants_killed', 0)}/{mut.get('changed_line_mutants_tested', 0)}`)"
         )
 
+    lines += _render_decisions(result.checks.get("decisions", []))
+
     changes = result.checks.get("locked_file_changes")
     if changes:
         lines += ["", "### Locked files that changed", ""]
@@ -82,10 +114,14 @@ def render_markdown_summary(result: ValidationResult) -> str:
 
 
 def _render_text_summary(result: ValidationResult) -> str:
-    status = "APPROVED" if result.approved else "REJECTED"
+    status = result.verdict.upper().replace("_", " ")
     parts = [f"agent-pr-gate: {status} (mode={result.checks.get('mode', 'unknown')})"]
     if result.reasons:
         parts.append("reasons: " + ", ".join(result.reasons))
+    if result.review_reasons:
+        parts.append("needs review: " + ", ".join(result.review_reasons))
+    for item in result.checks.get("decisions", []):
+        parts.append(f"{item['topic']}: {item['outcome']}, {item['why']}")
     if "flaky_runs" in result.checks:
         parts.append(f"flaky_runs: {result.checks['flaky_runs']}")
     for change in result.checks.get("locked_file_changes", []):
@@ -226,7 +262,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
-    """CLI entrypoint returning 0 (approved/ok), 1 (rejected), or 2 (usage/input error)."""
+    """CLI entrypoint returning 0 (approved/ok), 1 (rejected), 2 (usage/input error), or 3 (needs human review)."""
     parser = build_parser()
     args = parser.parse_args(argv)
 
@@ -299,7 +335,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         else:
             sys.stdout.write(_render_text_summary(result))
 
-        return 0 if result.approved else 1
+        return {"approved": 0, "rejected": 1, "needs_review": 3}[result.verdict]
 
     if args.command == "verify-report":
         try:

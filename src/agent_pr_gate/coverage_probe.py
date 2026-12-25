@@ -159,16 +159,19 @@ def run_python_changed_line_coverage(
             "uncovered_by_file": {},
         }
 
-    proc = subprocess.run(
-        [py_exe, "-B", "-c", _PY_DIFF_COV_HARNESS, module_name, json.dumps(list(exec_by_file.keys())), *module_args],
-        cwd=str(checkout_dir),
-        env=env,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        timeout=max(10, int(timeout_s)),
-    )
+    try:
+        proc = subprocess.run(
+            [py_exe, "-B", "-c", _PY_DIFF_COV_HARNESS, module_name, json.dumps(list(exec_by_file.keys())), *module_args],
+            cwd=str(checkout_dir),
+            env=env,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=max(10, int(timeout_s)),
+        )
+    except subprocess.TimeoutExpired:
+        return {"status": "timed_out", "measured": False}
     combined = (proc.stdout or "") + "\n" + (proc.stderr or "")
     marker_payload: Optional[Dict[str, List[int]]] = None
     for ln in reversed(combined.splitlines()):

@@ -97,6 +97,12 @@ outputs:
   reasons:
     description: "Comma-separated rejection reason codes (empty when approved)"
     value: ${{ steps.gate.outputs.reasons }}
+  verdict:
+    description: "approved, rejected, or needs_review (nothing failed, but a person has to decide)"
+    value: ${{ steps.gate.outputs.verdict }}
+  review-reasons:
+    description: "Comma-separated reason codes a person has to decide on"
+    value: ${{ steps.gate.outputs.review-reasons }}
   report-path:
     description: "Path to the JSON validation report file"
     value: ${{ steps.gate.outputs.report-path }}
@@ -190,6 +196,8 @@ runs:
             with open(gh_output, "a", encoding="utf-8") as fh:
                 fh.write(f"approved={'true' if result.approved else 'false'}\n")
                 fh.write(f"reasons={','.join(result.reasons)}\n")
+                fh.write(f"verdict={result.verdict}\n")
+                fh.write(f"review-reasons={','.join(result.review_reasons)}\n")
                 fh.write(f"report-path={report_path}\n")
 
         summary_md = render_markdown_summary(result)

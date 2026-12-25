@@ -134,11 +134,19 @@ def run_mutation_check(
                 file_mutants += 1
                 file_entry = per_file.setdefault(
                     rel_target,
-                    {"tested": 0, "killed": 0, "survived": 0, "survived_lines": []},
+                    {
+                        "tested": 0,
+                        "killed": 0,
+                        "survived": 0,
+                        "survived_lines": [],
+                        "changed_lines_killed": [],
+                        "changed_lines_survived": [],
+                    },
                 )
                 file_entry["tested"] += 1
                 if is_changed_line:
                     changed_line_mutants_tested += 1
+                    file_entry["changed_lines_killed" if rc != 0 else "changed_lines_survived"].append(idx + 1)
                 if rc != 0:
                     mutants_killed += 1
                     file_entry["killed"] += 1
