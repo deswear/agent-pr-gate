@@ -10,7 +10,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
-from .assertions import check_id, find_changed_expectations, find_weakened_assertions, put_old_check_back
+from .assertions import check_id, find_changed_expectations, find_weakened_assertions, put_old_check_back, put_old_tests_back
 from .companion import needs_companion_test
 from .coverage_probe import run_python_changed_line_coverage
 from .decisions import ACCEPTED, CODE_SUFFIXES, NEEDS_REVIEW, REJECTED, explain_diff_size, explain_missing_test
@@ -490,29 +490,12 @@ def validate_pr(
     if weakened:
         checks["weakened_assertions"] = weakened
         reasons.append("assertion_weakened")
-    rehearse = False
+    prove_expectations = False
     if expectations:
         checks["changed_expectations"] = expectations
         # Only a caller that has no person in the loop needs proof. Everyone else gets the list in the report.
-        if task_file is not None or ruling is not None or (answer_to or {}).get("checks_to_rewrite"):
-            paths = list(dict.fromkeys(p for _status, a, b in changed for p in (a, b) if p))
-            sensitive, irreversible = sensitive_paths(paths, sensitive_path_globs), irreversible_paths(paths)
-            changed_lines, files = source_size(repo, base_sha, head_sha)
-            limits: Dict[str, Any] = {"source_lines": changed_lines, "source_files": len(files)}
-            if sensitive:
-                reasons.append("expected_change_in_sensitive_path")
-                limits["sensitive_paths"] = sensitive
-            if irreversible:
-                reasons.append("expected_change_not_reversible")
-                limits["irreversible_paths"] = irreversible
-            if changed_lines > max_expected_change_lines or len(files) > MAX_SOURCE_FILES:
-                reasons.append("expected_change_too_large")
-            task = load_task_text(repo, task_file, base_sha, head_sha) if task_file is not None else None
-            problem, results = judge(expectations, task, ruling, base_sha, author_model)
-            if problem:
-                reasons.append(problem)
-            checks["expected_change"] = {**limits, "rulings": results}
-            rehearse = True
+        prove_expectations = task_file is not None or ruling is not None or bool((answer_to or {}).get("checks_to_rewrite"))
+        task = load_task_text(repo, task_file, base_sha, head_sha) if task_file is not None else None
 
     behaviour_files = [
         p
@@ -588,14 +571,6 @@ def validate_pr(
             if tampered:
                 checks["locked_harness_tampered"] = tampered
                 reasons.append("locked_harness_tampered")
-
-        if rehearse:
-            rehearsal_dir = tmp_parent / "rehearsal"
-            clone_isolated_repo(repo, rehearsal_dir, base_sha, head_sha)
-            rehearsal = rehearse_revert(rehearsal_dir, base_sha, head_sha, test_cmd, scrubbed_env, test_timeout_s)
-            checks["expected_change"]["revert_rehearsal"] = rehearsal
-            if not rehearsal["ok"]:
-                reasons.append("revert_rehearsal_failed")
 
         if build_cmd:
             b_rc, b_out = run_command(build_cmd, checkout_dir, scrubbed_env, timeout_s=test_timeout_s)
@@ -697,6 +672,64 @@ def validate_pr(
                         and head_summary["skipped"] > base_summary["skipped"]
                     ):
                         reasons.append("skipped_test_increased")
+
+            if prove_expectations:
+                for item in expectations:
+                    item["old_test_on_new_code"] = "fails"
+
+                def old_tests_pass(items: Sequence[Dict[str, Any]]) -> bool:
+                    try:
+                        for path, base_path in dict.fromkeys((i["path"], i["base_path"]) for i in items):
+                            restored = put_old_tests_back(
+                                read_blob(repo, base_sha, base_path),
+                                read_blob(repo, head_sha, path),
+                                [i["test"] for i in items if i["path"] == path],
+                            )
+                            if restored is None:
+                                return False
+                            (checkout_dir / path).write_bytes(restored)
+                        return run_command(test_cmd, checkout_dir, scrubbed_env, timeout_s=test_timeout_s)[0] == 0
+                    except subprocess.TimeoutExpired:
+                        return False
+                    finally:
+                        checkout_clean(checkout_dir, head_sha)
+
+                by_test: Dict[Tuple[str, str], List[Dict[str, Any]]] = {}
+                for item in expectations:
+                    by_test.setdefault((item["path"], item["test"]), []).append(item)
+                groups = [expectations] if old_tests_pass(expectations) else list(by_test.values())
+                for group in groups[:MAX_OLD_CHECKS]:
+                    if group is expectations or len(by_test) > 1 and old_tests_pass(group):
+                        for item in group:
+                            item["old_test_on_new_code"] = "passes"
+                # Where the old test still passes, the PR only rewrote the test. The rest expects something else.
+                open_items = [i for i in expectations if i["old_test_on_new_code"] == "fails"]
+                if open_items:
+                    paths = list(dict.fromkeys(p for _status, a, b in changed for p in (a, b) if p))
+                    sensitive, irreversible = sensitive_paths(paths, sensitive_path_globs), irreversible_paths(paths)
+                    changed_lines, files = source_size(repo, base_sha, head_sha)
+                    problem, results = judge(open_items, task, ruling, base_sha, author_model)
+                    rehearsal_dir = tmp_parent / "rehearsal"
+                    clone_isolated_repo(repo, rehearsal_dir, base_sha, head_sha)
+                    rehearsal = rehearse_revert(rehearsal_dir, base_sha, head_sha, test_cmd, scrubbed_env, test_timeout_s)
+                    if sensitive:
+                        reasons.append("expected_change_in_sensitive_path")
+                    if irreversible:
+                        reasons.append("expected_change_not_reversible")
+                    if changed_lines > max_expected_change_lines or len(files) > MAX_SOURCE_FILES:
+                        reasons.append("expected_change_too_large")
+                    if not rehearsal["ok"]:
+                        reasons.append("revert_rehearsal_failed")
+                    if problem:
+                        reasons.append(problem)
+                    checks["expected_change"] = {
+                        "source_lines": changed_lines,
+                        "source_files": len(files),
+                        "sensitive_paths": sensitive,
+                        "irreversible_paths": irreversible,
+                        "revert_rehearsal": rehearsal,
+                        "rulings": results,
+                    }
 
             changed_src_lines: Dict[str, List[int]] = {}
             if changed_source_files and mode in ("scoped_bugfix", "feature_tdd", "product_feature"):

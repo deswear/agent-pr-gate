@@ -7,7 +7,7 @@ import hashlib
 import textwrap
 import warnings
 from collections import Counter
-from typing import Any, Dict, Iterator, List, Mapping, NamedTuple, Optional, Tuple
+from typing import Any, Dict, Iterator, List, Mapping, NamedTuple, Optional, Sequence, Tuple
 
 PRESENCE, PARTIAL, APPROXIMATE, EXACT = range(4)
 STRENGTH_NAMES = {PRESENCE: "any value", PARTIAL: "part of the value", APPROXIMATE: "about the value", EXACT: "exact value"}
@@ -287,6 +287,26 @@ def put_old_check_back(base: bytes, head: bytes, item: Mapping[str, Any]) -> Opt
         lines[first:last] = [textwrap.indent(ast.unparse(old), indent) + "\n"]
         return "".join(lines).encode("utf-8")
     return None
+
+
+def put_old_tests_back(base: Optional[bytes], head: Optional[bytes], tests: Sequence[str]) -> Optional[bytes]:
+    """Return the new test file with whole test functions replaced by their old versions, or None if that fails."""
+    if base is None or head is None:
+        return None
+    try:
+        old_lines = base.decode("utf-8").splitlines(keepends=True)
+        for name in dict.fromkeys(tests):
+            old, new = _functions(base)[name], _functions(head)[name]
+            old_first, new_first = (min([f.lineno, *(d.lineno for d in f.decorator_list)]) - 1 for f in (old, new))  # type: ignore[attr-defined]
+            block = textwrap.dedent("".join(old_lines[old_first : old.end_lineno]))  # type: ignore[attr-defined]
+            lines = head.decode("utf-8").splitlines(keepends=True)
+            indent = " " * new.col_offset  # type: ignore[attr-defined]
+            lines[new_first : new.end_lineno] = [textwrap.indent(block, indent).rstrip("\n") + "\n"]  # type: ignore[attr-defined]
+            head = "".join(lines).encode("utf-8")
+            _functions(head)
+    except (KeyError, SyntaxError, ValueError, RecursionError):
+        return None
+    return head
 
 
 def still_checked(head: Optional[bytes], test: str, before: str) -> bool:

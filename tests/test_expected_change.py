@@ -99,6 +99,21 @@ class ExpectedChangeTests(unittest.TestCase):
         self.assertTrue(res.checks["expected_change"]["rulings"][0]["value_in_quote"])
         self.assertIn("expected 7, now 8", render_markdown_summary(res))
 
+    def test_rewritten_test_with_the_same_meaning_needs_no_ruling(self) -> None:
+        for check in ("five = total(5)\n        self.assertEqual(five, 7)", "self.assertEqual(total(3), 5)"):
+            head = self._pr("def total(n):\n    return 2 + n\n", check)
+            res = self._validate(head, task_file=self.task)
+            self.assertEqual(res.checks["changed_expectations"][0]["old_test_on_new_code"], "passes")
+            self.assertNotIn("expected_change", res.checks)
+            self.assertNotIn("old_check_missing", res.reasons)
+
+    def test_hidden_new_result_is_still_found(self) -> None:
+        head = self._pr(CHANGED, "eight = total(5)\n        self.assertEqual(eight, 8)")
+        res = self._validate(head, task_file=self.task)
+        self.assertIn("old_check_missing", res.reasons)
+        request = next_step(res.to_dict())
+        self.assertEqual((request["action"], request["checks_to_rewrite"][0]["before"]), ("ask_agent", OLD))
+
     def test_agent_may_fix_the_code_instead(self) -> None:
         request = next_step(self._validate(self._pr(CHANGED, "self.assertTrue(total(5))")).to_dict())
         head = self._commit({"calc.py": "def total(n):\n    return 2 + n\n", SPEC: TESTS})

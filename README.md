@@ -110,7 +110,7 @@ agent-pr-gate next-step --report report.json --attempt 2 --output request.json
 
 **Easier test.** The gate puts the old check back into the new test file and runs it on the new code. If it passes, the agent has to restore it. If it fails, the agent has to fix the code or write a check that is as strict as the old one: "must be 8" instead of "must be 7" is possible, "7 or 8" is not.
 
-**New expected result.** With `--task-file` an old test may only expect another result if a referee confirms it:
+**New expected result.** With `--task-file` the gate also runs the old version of each rewritten test on the new code. If it passes, only the test changed and nothing more is asked. If it fails, the old test may only expect another result when a referee confirms it:
 
 ```bash
 agent-pr-gate referee-request --report report.json --task-file task.md --output question.json
@@ -133,6 +133,7 @@ What this does not catch:
 - The gate cannot check which model answered. It compares the names your script passes.
 - Sensitive paths are found by file name, not by what the code does.
 - The rehearsal reverts the PR right after the merge. Later commits on the same lines can still block a revert.
+- An old test that fails because a function it uses was renamed looks the same as a new result. The agent is asked for the old check, and after 3 requests the PR is rejected.
 - Expected values in constants, fixtures or data files are not compared, only those in the test function and its `parametrize` rows.
 
 The gate calls no model. Your script starts the agents, counts the attempts, and keeps the task, the request, the ruling and the report where the agent cannot write to them.

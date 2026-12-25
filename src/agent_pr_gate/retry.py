@@ -81,7 +81,8 @@ def next_step(report: Mapping[str, Any], attempt: int = 1, max_attempts: int = D
         rewrite += [
             {k: item[k] for k in fields}
             for item in checks.get("changed_expectations") or []
-            if item["kind"] != "expected_value" or not item["exact"] or len(item["new_expected"]) != 1
+            if item.get("old_test_on_new_code") == "fails"
+            and (item["kind"] != "expected_value" or not item["exact"] or len(item["new_expected"]) != 1)
         ]
     asked = {(item["path"], item["test"], item["before"]) for item in [*restore, *rewrite]}
     for target, key in ((restore, "checks_to_restore"), (rewrite, "checks_to_rewrite")):
