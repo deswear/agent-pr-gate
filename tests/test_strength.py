@@ -12,7 +12,7 @@ from agent_pr_gate import force_rmtree, validate_pr
 from agent_pr_gate.cli import main as cli_main
 from agent_pr_gate.cli import render_markdown_summary
 from agent_pr_gate.retry import next_step
-from agent_pr_gate.test_strength import edited_tests
+from agent_pr_gate.strength import edited_tests
 
 from tests.test_receipt import SPEC, _git
 

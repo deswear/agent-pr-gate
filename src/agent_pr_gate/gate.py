@@ -52,7 +52,7 @@ from .patterns import (
 )
 from .receipt import load_trusted_locked_hashes, locked_hashes_digest, resolve_commit
 from .retry import check_answer
-from .test_strength import MAX_MUTANTS, compare_edited_tests, missed_bugs, split_results
+from .strength import MAX_MUTANTS, compare_edited_tests, missed_bugs, split_results
 
 MAX_OLD_CHECKS = 5  # each one is a full run of the tests
 VALID_MODES: Tuple[str, ...] = (
