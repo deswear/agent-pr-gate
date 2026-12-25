@@ -129,6 +129,8 @@ def render_markdown_summary(result: ValidationResult) -> str:
             lines += ["  ```diff", *_diff_lines("-", item["before"]), *after, "  ```"]
             if item.get("old_test_on_new_code") == "passes":
                 lines.append("  - The old test still passes on the new code.")
+            elif item.get("old_test_on_new_code") == "not_run":
+                lines.append("  - The test command never ran this test to its end, so nothing shows whether the result changed.")
             answer = rulings.get(item["id"])
             if answer and answer["problem"]:
                 lines.append(f"  - Not confirmed: {answer['problem']}")

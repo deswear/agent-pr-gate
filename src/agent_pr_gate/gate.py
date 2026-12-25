@@ -678,10 +678,9 @@ def validate_pr(
                         reasons.append("skipped_test_increased")
 
             if prove_expectations:
-                for item in expectations:
-                    item["old_test_on_new_code"] = "fails"
 
-                def old_tests_pass(items: Sequence[Dict[str, Any]]) -> bool:
+                def run_old_tests(items: Sequence[Dict[str, Any]], whole_files: bool) -> str:
+                    """Run old tests on the new code: `fails`, `not_run` (at least one never reached its end) or `passes`."""
                     ran = tmp_parent / "ran.txt"
                     ran.unlink(missing_ok=True)
                     labels: Dict[Tuple[str, str], str] = {}
@@ -689,39 +688,43 @@ def validate_pr(
                         labels.setdefault((i["path"], i["test"]), str(len(labels)))
                     try:
                         for path, base_path in dict.fromkeys((i["path"], i["base_path"]) for i in items):
-                            restored = put_old_tests_back(
-                                read_blob(repo, base_sha, base_path),
-                                read_blob(repo, head_sha, path),
-                                [i["test"] for i in items if i["path"] == path],
-                            )
                             tests = {test: label for (p, test), label in labels.items() if p == path}
+                            old = read_blob(repo, base_sha, base_path)
+                            restored = old if whole_files else put_old_tests_back(old, read_blob(repo, head_sha, path), list(tests))
                             restored = mark_end_of_tests(restored, tests, str(ran)) if restored else None
                             if restored is None:
-                                return False
+                                return "fails"
                             (checkout_dir / path).write_bytes(restored)
                         if run_command(test_cmd, checkout_dir, scrubbed_env, timeout_s=test_timeout_s)[0] != 0:
-                            return False
-                        # A test that was skipped or that the command does not collect proves nothing.
+                            return "fails"
                         reached = set(ran.read_text(encoding="utf-8").split()) if ran.is_file() else set()
-                        return reached == set(labels.values())
+                        return "passes" if reached == set(labels.values()) else "not_run"
                     except subprocess.TimeoutExpired:
-                        return False
+                        return "fails"
                     finally:
                         checkout_clean(checkout_dir, head_sha)
 
+                # The whole old files first: they still have the helpers that the PR may have moved.
+                together = run_old_tests(expectations, whole_files=True)
                 by_test: Dict[Tuple[str, str], List[Dict[str, Any]]] = {}
                 for item in expectations:
+                    item["old_test_on_new_code"] = together
                     by_test.setdefault((item["path"], item["test"]), []).append(item)
-                groups = [expectations] if old_tests_pass(expectations) else list(by_test.values())
-                for group in groups[:MAX_OLD_CHECKS]:
-                    if group is expectations or len(by_test) > 1 and old_tests_pass(group):
+                if together != "passes":
+                    for group in list(by_test.values())[:MAX_OLD_CHECKS]:
+                        outcome = run_old_tests(group, whole_files=False)
                         for item in group:
-                            item["old_test_on_new_code"] = "passes"
+                            if together == "fails" or outcome == "passes":
+                                item["old_test_on_new_code"] = outcome
+                for item in expectations:
+                    # Where the old test still passes, the PR only rewrote the test. A reworded check in a test that this
+                    # command never runs shows no new result either. A new value does, whether the test ran or not.
+                    status = item["old_test_on_new_code"]
+                    item["open"] = status == "fails" or status == "not_run" and item["kind"] != "check_gone"
                 # A test that lost a strict check protects less, even if the old one still passes today.
-                if any(i["old_test_on_new_code"] == "passes" and i["protection_lost"] for i in expectations):
+                if any(i["protection_lost"] and not i["open"] for i in expectations):
                     reasons.append("old_check_missing")
-                # Where the old test still passes, the PR only rewrote the test. The rest expects something else.
-                open_items = [i for i in expectations if i["old_test_on_new_code"] == "fails"]
+                open_items = [i for i in expectations if i["open"]]
                 if open_items:
                     paths = list(dict.fromkeys(p for _status, a, b in changed for p in (a, b) if p))
                     sensitive, irreversible = sensitive_paths(paths, sensitive_path_globs), irreversible_paths(paths)
