@@ -35,6 +35,9 @@ def render_markdown_summary(result: ValidationResult) -> str:
     else:
         lines.append("- **Rejection reasons:** none")
 
+    if "no_test_needed" in result.checks:
+        lines.append("- **Companion test:** not needed, only docs, comments or version strings changed")
+
     flaky = result.checks.get("flaky_runs")
     if flaky is not None:
         lines.append(f"- **Test runs (`flaky_runs`):** `{flaky}` ({result.checks.get('failure_kind', '')})")

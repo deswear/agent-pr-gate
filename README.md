@@ -143,7 +143,7 @@ jobs:
 
 - `test_only`: Only test files may change; rejects source edits, deleted tests, and assertion-free test additions.
 - `lint_only`: Formatting/lint-only diff constrained by diff-line budget (default `200`).
-- `scoped_bugfix`: Targeted fix constrained by diff-line budget (default `250`), optional `allowed_source_paths`, companion test assertions, changed-line coverage, and mutation checks.
+- `scoped_bugfix`: Targeted fix constrained by diff-line budget (default `250`), optional `allowed_source_paths`, companion test assertions, changed-line coverage, and mutation checks. A PR that changes only docs (`.md`, `.rst`, `.adoc`, license and changelog files, images and notebooks under `docs/`) or only comments, docstrings and the version string of Python files needs no new test; the existing tests still have to pass. If your Markdown files drive behaviour, such as prompts, protect them with `--extra-protected-path`.
 - `feature_tdd`: Feature implementation with locked harness configs, required source + companion test changes, and diff-line budget (default `400`).
 - `product_feature`: Larger feature budget (default `650`) with the same TDD, allowlist, and harness protections.
 - `readonly`: Always rejects (`readonly_write_forbidden`) for read-only audit/review stages.

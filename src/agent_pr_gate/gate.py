@@ -9,6 +9,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
+from .companion import needs_companion_test
 from .coverage_probe import run_python_changed_line_coverage
 from .git_ops import (
     checkout_clean,
@@ -427,6 +428,20 @@ def validate_pr(
         and not analysis["tautology_hits"]
     ):
         reasons.append("tautological_test")
+    if (
+        mode == "scoped_bugfix"
+        and source_touched
+        and not any(is_test_path(p) for _status, path_a, path_b in changed for p in (path_a, path_b) if p)
+        and not any(
+            needs_companion_test(p, read_blob(repo, base_sha, p), read_blob(repo, head_sha, p))
+            for p in dict.fromkeys(changed_source_files)
+        )
+    ):
+        # Docs, comments and version strings: there is no behaviour a new test, a mutant or a revert could prove.
+        checks["no_test_needed"] = sorted(set(changed_source_files))
+        source_touched = False
+        changed_source_files = []
+        enable_mutation = enable_mutation and bool(mutation_targets)
     if mode in ("scoped_bugfix", "feature_tdd", "product_feature") and source_touched and analysis["added_asserts"] == 0:
         reasons.append("missing_companion_test")
     if analysis["secret_hits"]:
