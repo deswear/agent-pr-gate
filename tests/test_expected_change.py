@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 
 from agent_pr_gate import force_rmtree, validate_pr
-from agent_pr_gate.assertions import find_changed_expectations
+from agent_pr_gate.assertions import find_changed_expectations, still_checked
 from agent_pr_gate.cli import main as cli_main
 from agent_pr_gate.cli import render_markdown_summary
 from agent_pr_gate.expected_change import irreversible_paths, referee_request, sensitive_paths
@@ -106,6 +106,21 @@ class ExpectedChangeTests(unittest.TestCase):
             self.assertEqual(res.checks["changed_expectations"][0]["old_test_on_new_code"], "passes")
             self.assertNotIn("expected_change", res.checks)
             self.assertNotIn("old_check_missing", res.reasons)
+
+    def test_lost_check_is_restored_even_if_the_old_test_passes(self) -> None:
+        head = self._pr("def total(n):\n    return 2 + n\n", "self.assertTrue(CalcTests)")
+        res = self._validate(head, task_file=self.task)
+        self.assertEqual(res.checks["changed_expectations"][0]["old_test_on_new_code"], "passes")
+        self.assertIn("old_check_missing", res.reasons)
+        request = next_step(res.to_dict())
+        self.assertEqual((request["action"], request["checks_to_restore"][0]["before"]), ("ask_agent", OLD))
+        head = self._commit({SPEC: TESTS})
+        self.assertNotIn("old_check_missing", self._validate(head, answer_to=request, task_file=self.task).reasons)
+
+    def test_a_requested_table_row_counts_when_it_is_back(self) -> None:
+        test = b'@pytest.mark.parametrize("a,b", [(1, 7)])\ndef test_a(a, b):\n    assert f(a) == b\n'
+        self.assertTrue(still_checked(test, "test_a", "(1, 7)"))
+        self.assertFalse(still_checked(test, "test_a", "(2, 8)"))
 
     def test_hidden_new_result_is_still_found(self) -> None:
         head = self._pr(CHANGED, "eight = total(5)\n        self.assertEqual(eight, 8)")

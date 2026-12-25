@@ -242,6 +242,7 @@ def find_changed_expectations(base: Optional[bytes], head: Optional[bytes]) -> L
             if any(set(old.expected) <= set(check.expected) for check in same):
                 continue  # the same check, written in another way
             new = same[0] if same else None
+            strict = [sum(c.strength >= old.strength for c in checks) for checks in (_checks(old_function), new_checks)]
             out.append(
                 {
                     "kind": "expected_value" if new else "check_gone",
@@ -252,9 +253,11 @@ def find_changed_expectations(base: Optional[bytes], head: Optional[bytes]) -> L
                     "old_expected": list(old.expected),
                     "new_expected": list(new.expected) if new else [],
                     "exact": bool(new and new.strength >= APPROXIMATE),
+                    "protection_lost": new is None and strict[1] < strict[0],
                 }
             )
-        for row in (_table_rows(old_function) - _table_rows(new_function)).keys():
+        old_rows, new_rows = _table_rows(old_function), _table_rows(new_function)
+        for row in (old_rows - new_rows).keys():
             out.append(
                 {
                     "kind": "test_data",
@@ -265,6 +268,7 @@ def find_changed_expectations(base: Optional[bytes], head: Optional[bytes]) -> L
                     "old_expected": [],
                     "new_expected": [],
                     "exact": False,
+                    "protection_lost": sum(new_rows.values()) < sum(old_rows.values()),
                 }
             )
     return sorted(out, key=lambda item: item["line"])
@@ -318,8 +322,10 @@ def still_checked(head: Optional[bytes], test: str, before: str) -> bool:
         old = next(iter(_checks(ast.parse(before))), None)
     except (SyntaxError, ValueError, RecursionError):
         return False
-    if function is None or old is None:
+    if function is None:
         return False
+    if old is None:
+        return before in _table_rows(function)  # a row of a test table
     return any(
         check.subjects == old.subjects
         and (check.strength > old.strength or check.strength == old.strength and not _is_wider(old, check))

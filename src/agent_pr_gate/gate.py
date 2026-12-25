@@ -702,6 +702,9 @@ def validate_pr(
                     if group is expectations or len(by_test) > 1 and old_tests_pass(group):
                         for item in group:
                             item["old_test_on_new_code"] = "passes"
+                # A test that lost a strict check protects less, even if the old one still passes today.
+                if any(i["old_test_on_new_code"] == "passes" and i["protection_lost"] for i in expectations):
+                    reasons.append("old_check_missing")
                 # Where the old test still passes, the PR only rewrote the test. The rest expects something else.
                 open_items = [i for i in expectations if i["old_test_on_new_code"] == "fails"]
                 if open_items:

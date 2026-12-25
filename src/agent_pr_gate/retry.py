@@ -77,6 +77,11 @@ def next_step(report: Mapping[str, Any], attempt: int = 1, max_attempts: int = D
     fields = ("path", "test", "before", "after")
     restore = [{k: w[k] for k in fields} for w in weakened if w.get("old_check_on_new_code") == "passes"]
     rewrite = [{k: w[k] for k in fields} for w in weakened if w.get("old_check_on_new_code") != "passes"]
+    restore += [
+        {k: item[k] for k in fields}
+        for item in checks.get("changed_expectations") or []
+        if item.get("old_test_on_new_code") == "passes" and item["protection_lost"]
+    ]
     if "old_check_missing" in open_reasons:
         rewrite += [
             {k: item[k] for k in fields}
