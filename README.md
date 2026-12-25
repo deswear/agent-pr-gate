@@ -127,12 +127,24 @@ The question holds the task and the old test, not the new code, the new test or 
 
 Without `--task-file` a new expected result is only listed in the report.
 
+**After the merge.** The report of such a PR carries `automatic_change` with its files. Your merging script keeps a log, so that the change stays easy to revert:
+
+```bash
+agent-pr-gate auto-log init --log auto-log.json                                          # once
+agent-pr-gate auto-log check --log auto-log.json --report report.json                    # before every automatic merge
+agent-pr-gate auto-log merged --log auto-log.json --report report.json --commit <sha>    # after the merge
+agent-pr-gate revert-check --commit <sha> --test-cmd "..."                               # does it still revert cleanly today?
+agent-pr-gate auto-log reverted --log auto-log.json --commit <sha>                       # after a revert
+```
+
+`check` answers `merge`, `wait` or `stop`. For 48 hours no other PR may touch the same files. After 2 reverts within 7 days the automatic path stays closed until a person runs `auto-log reopen`. The gate does not merge or revert anything itself. A missing or broken log is an error, not an empty log. Only one script may write to it at a time.
+
 What this does not catch:
 
 - Both models can make the same mistake, or the task itself can be wrong. The gate checks that the quote is real, not that it supports the value. `value_in_quote` in the report tells you whether the value is in the quote.
 - The gate cannot check which model answered. It compares the names your script passes.
 - Sensitive paths are found by file name, not by what the code does.
-- The rehearsal reverts the PR right after the merge. Later commits on the same lines can still block a revert.
+- The rehearsal reverts the PR right after the merge. `auto-log check` protects the files for a while, but only against merges that ask it. A later change in another file can still depend on the new result.
 - A strict check that is replaced by an equally strict but unrelated one passes when the old test still passes.
 - In a test that the test command skips or does not collect, a reworded check is only listed in the report. A lost check or a new expected value there is still held back.
 - An old test that fails because the PR renamed a function in the source looks the same as a new result. The agent is asked for the old check, and after 3 requests the PR is rejected.

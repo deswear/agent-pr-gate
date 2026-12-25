@@ -3,11 +3,25 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+import tempfile
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
+from .auto_log import (
+    COOLDOWN_HOURS,
+    MAX_REVERTS,
+    REVERT_WINDOW_HOURS,
+    create_log,
+    may_merge,
+    read_log,
+    record_merge,
+    record_revert,
+    reopen,
+    revert_check,
+)
 from .expected_change import MAX_SOURCE_LINES, load_task_text, referee_request
-from .gate import VALID_MODES, ValidationResult, snapshot_harness_hashes, validate_pr
+from .git_ops import clone_isolated_repo, force_rmtree
+from .gate import build_secret_scrubbed_env, VALID_MODES, ValidationResult, snapshot_harness_hashes, validate_pr
 from .receipt import load_trusted_locked_hashes, locked_hashes_digest, resolve_commit, verify_report
 from .retry import DEFAULT_MAX_ATTEMPTS, next_step
 
@@ -335,6 +349,24 @@ def build_parser() -> argparse.ArgumentParser:
     ref.add_argument("--task-file", required=True, help="Text of the task, the same file as for validate")
     ref.add_argument("--output", default=None, help="Write the JSON to a file instead of stdout")
 
+    log = subparsers.add_parser(
+        "auto-log", help="Keep automatic changes of an expected result easy to revert: cooldown per file and a switch."
+    )
+    log.add_argument("action", choices=["init", "check", "merged", "reverted", "reopen"])
+    log.add_argument("--log", required=True, help="JSON log, kept where agents cannot write")
+    log.add_argument("--report", default=None, help="Approved JSON report (check and merged)")
+    log.add_argument("--commit", default=None, help="Commit on the main branch that merged the PR (merged and reverted)")
+    log.add_argument("--cooldown-hours", type=float, default=COOLDOWN_HOURS, help=f"default: {COOLDOWN_HOURS:g}")
+    log.add_argument("--max-reverts", type=int, default=MAX_REVERTS, help=f"Reverts that close the automatic path (default: {MAX_REVERTS})")
+    log.add_argument("--window-hours", type=float, default=REVERT_WINDOW_HOURS, help=f"Time in which they count (default: {REVERT_WINDOW_HOURS:g})")
+
+    rev = subparsers.add_parser("revert-check", help="Revert a merged commit on the current branch in a copy and run the tests.")
+    rev.add_argument("--repo", default=".", help="Path to git repository (default: .)")
+    rev.add_argument("--commit", required=True, help="Merged commit to revert")
+    rev.add_argument("--onto", default="HEAD", help="Current state of the branch (default: HEAD)")
+    rev.add_argument("--test-cmd", required=True, help="Test command to run after the revert")
+    rev.add_argument("--test-timeout", type=int, default=120, help="Timeout in seconds (default: 120)")
+
     return parser
 
 
@@ -425,6 +457,46 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             sys.stdout.write(_render_text_summary(result))
 
         return {"approved": 0, "rejected": 1, "needs_review": 3}[result.verdict]
+
+    if args.command == "auto-log":
+        try:
+            path = Path(args.log)
+            if args.action in ("check", "merged") and not args.report or args.action in ("merged", "reverted") and not args.commit:
+                raise ValueError("check needs --report, merged needs --report and --commit, reverted needs --commit")
+            report = json.loads(Path(args.report).read_text(encoding="utf-8")) if args.report else {}
+            if not isinstance(report, dict):
+                raise ValueError("report must be a JSON object")
+            if args.action == "check":
+                answer = may_merge(read_log(path), report, args.cooldown_hours, args.max_reverts, args.window_hours)
+                print(json.dumps(answer, indent=2))
+                return 0 if answer["action"] == "merge" else 1
+            if args.action == "init":
+                create_log(path)
+            elif args.action == "merged":
+                print("logged" if record_merge(path, report, args.commit) else "nothing to log: no expected result changed")
+            elif args.action == "reverted":
+                record_revert(path, args.commit)
+            else:
+                reopen(path)
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            print(f"Auto log error: {exc}", file=sys.stderr)
+            return 2
+        return 0
+
+    if args.command == "revert-check":
+        tmp = Path(tempfile.mkdtemp(prefix="agent_pr_gate_revert_"))
+        try:
+            repo = Path(args.repo)
+            commit, tip = resolve_commit(repo, args.commit), resolve_commit(repo, args.onto)
+            clone_isolated_repo(repo, tmp / "repo", commit, tip)
+            outcome = revert_check(tmp / "repo", commit, tip, args.test_cmd, build_secret_scrubbed_env(), args.test_timeout)
+        except Exception as exc:
+            print(f"Revert check error: {exc}", file=sys.stderr)
+            return 2
+        finally:
+            force_rmtree(tmp)
+        print(json.dumps(outcome, indent=2))
+        return 0 if outcome["ok"] else 1
 
     if args.command == "referee-request":
         try:

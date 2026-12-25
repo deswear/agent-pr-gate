@@ -751,6 +751,8 @@ def validate_pr(
                         "revert_rehearsal": rehearsal,
                         "rulings": results,
                     }
+                    # The merging system logs this, so that the change can be reverted alone. See auto_log.py.
+                    checks["automatic_change"] = {"kind": "expected_result", "files": paths}
 
             changed_src_lines: Dict[str, List[int]] = {}
             if changed_source_files and mode in ("scoped_bugfix", "feature_tdd", "product_feature"):

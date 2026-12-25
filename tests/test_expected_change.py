@@ -98,6 +98,7 @@ class ExpectedChangeTests(unittest.TestCase):
         self.assertTrue(res.checks["expected_change"]["revert_rehearsal"]["ok"])
         self.assertTrue(res.checks["expected_change"]["rulings"][0]["value_in_quote"])
         self.assertIn("expected 7, now 8", render_markdown_summary(res))
+        self.assertEqual(sorted(res.checks["automatic_change"]["files"]), ["calc.py", SPEC])
 
     def test_rewritten_test_with_the_same_meaning_needs_no_ruling(self) -> None:
         for check in ("five = total(5)\n        self.assertEqual(five, 7)", "self.assertEqual(total(3), 5)"):
