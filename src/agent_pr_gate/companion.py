@@ -40,6 +40,18 @@ def _behaviour(source: bytes) -> str:
     return ast.dump(tree)
 
 
+def changes_behaviour(original: str, mutated: str) -> bool:
+    """Return False for a Python mutant that proves nothing: broken syntax, or only a comment or docstring changed."""
+    try:
+        before = _behaviour(original.encode("utf-8"))
+    except (SyntaxError, ValueError, RecursionError):
+        return True
+    try:
+        return _behaviour(mutated.encode("utf-8")) != before
+    except (SyntaxError, ValueError, RecursionError):
+        return False
+
+
 def needs_companion_test(path_str: str, base: Optional[bytes], head: Optional[bytes]) -> bool:
     """Return False when a change cannot alter behaviour: docs, or Python comments, docstrings and version."""
     if is_doc_path(path_str):

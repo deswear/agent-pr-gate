@@ -4,6 +4,7 @@ import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence
 
+from .companion import changes_behaviour
 from .git_ops import run_command
 from .patterns import MUTATION_RULES, is_protected_path, is_test_path, normalize_rel_path
 
@@ -125,6 +126,8 @@ def run_mutation_check(
                     continue
                 mutated_lines = list(lines)
                 mutated_lines[idx] = mutated_line
+                if target.suffix.lower() == ".py" and not changes_behaviour(original, "".join(mutated_lines)):
+                    continue
                 try:
                     target.write_text("".join(mutated_lines), encoding="utf-8")
                     rc, _ = run_command(test_cmd, checkout_dir, env, timeout_s=test_timeout_s)

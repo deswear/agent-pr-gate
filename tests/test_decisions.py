@@ -85,6 +85,12 @@ class DecisionTests(unittest.TestCase):
         self.assertEqual((res.verdict, res.reasons), ("needs_review", []))
         self.assertEqual(res.review_reasons, ["mutation_inconclusive", "missing_companion_test"])
 
+    def test_docstring_is_not_used_as_a_deliberate_break(self) -> None:
+        documented = SOURCE.replace("def price(x):\n", 'def price(x):\n    """Price.\n\n    Doubles when x > 10.\n    """\n')
+        res = self._validate({"calc.py": documented.replace("x * 2", "2 * x")})
+        self.assertEqual(res.verdict, "approved", res.checks["mutation"])
+        self.assertNotIn(4, res.checks["mutation"]["per_file"]["calc.py"]["survived_lines"])
+
     def test_config_only_change_is_not_blamed_for_surviving_mutants(self) -> None:
         res = self._validate({"ci.yml": "retries: 3\nstrict: true\n"})
         self.assertEqual((res.verdict, res.reasons), ("needs_review", []), res.checks.get("mutation"))
