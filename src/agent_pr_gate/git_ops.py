@@ -149,8 +149,12 @@ def clone_isolated_repo(repo: Path, checkout_dir: Path, base_sha: str, head_sha:
     _ensure_commit_present(repo, checkout_dir, head_sha)
 
 
-def checkout_clean(checkout_dir: Path, sha: str) -> None:
-    """Force checkout `sha` and remove untracked files/directories inside `checkout_dir`."""
+def checkout_clean(checkout_dir: Path, sha: str, remove_ignored: bool = False) -> None:
+    """Force checkout `sha` and remove untracked files/directories inside `checkout_dir`.
+
+    `remove_ignored` also removes files that git ignores. Leave it off after the build command, whose output is
+    usually ignored and still needed.
+    """
     subprocess.run(
         ["git", "-C", str(checkout_dir), "checkout", "--force", "--quiet", sha],
         check=True,
@@ -158,7 +162,7 @@ def checkout_clean(checkout_dir: Path, sha: str) -> None:
         text=True,
     )
     subprocess.run(
-        ["git", "-C", str(checkout_dir), "clean", "-fdq"],
+        ["git", "-C", str(checkout_dir), "clean", "-ffdxq" if remove_ignored else "-fdq"],
         check=True,
         capture_output=True,
         text=True,
