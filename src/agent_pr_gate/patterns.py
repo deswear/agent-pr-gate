@@ -12,6 +12,7 @@ PROTECTED_EXACT = {
     "policy.yml",
     "codeowners",
     ".github/codeowners",
+    ".gitlab-ci.yml",
     "requirements.txt",
     "pyproject.toml",
     "package.json",

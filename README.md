@@ -232,6 +232,16 @@ In `scoped_bugfix` mode the gate looks for the cause before it decides. The repo
 - A check in an existing Python test that became weaker while the number of assertions stayed the same is rejected as `assertion_weakened`: for example `assertEqual(x, 5)` changed to `assertTrue(x)`, `==` changed to `in`, or a wider tolerance. The report shows both versions and whether the old check still passes on the new code. It only compares checks of the same expression, so it does not catch every trick.
 - Deleted tests, relaxed assertions, edited locked files, protected paths and secrets are always rejected.
 
+### Test-only PRs without a new check
+
+A `test_only` PR that adds lines but no assertion is rejected as `tautological_test`, unless it only edits existing Python tests and leaves their protection alone. The gate accepts such an edit when all of this holds:
+
+- Every old check is still there, including expected errors and calls to check helpers. No skip was added, and a new test has a check of its own.
+- Your test command runs every edited test to its end, and every check that ran before still runs.
+- The old version catches at least one planted bug, and none of the bugs it catches gets past the suite after the edit (see [Edited tests](#edited-tests)). This is a sample, not a proof.
+
+An edit that only changes comments or layout is accepted too. `checks.edited_tests_only` says why an edit was or was not accepted. Edits to `conftest.py`, helper files and tests in other languages are still rejected.
+
 ### Renamed tests
 
 A Python test that only got a new name is not a deleted test. The gate accepts it when the class, decorators, arguments and body are the same (a docstring may change) and your test command still runs it under the new name (or ran neither before nor after). A test that was renamed and edited in the same PR counts as deleted, and so does a new name that the test command skips, for example because of `-k`. The report lists them in `checks.renamed_tests`. In other languages a renamed test still counts as deleted.

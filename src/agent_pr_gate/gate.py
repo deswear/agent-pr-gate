@@ -25,6 +25,7 @@ from .assertions import (
 from .companion import needs_companion_test
 from .coverage_probe import run_python_changed_line_coverage
 from .decisions import ACCEPTED, CODE_SUFFIXES, NEEDS_REVIEW, REJECTED, explain_diff_size, explain_missing_test
+from .edits import CHECKS_KEPT, edit_problem, mark_checks, run_problem
 from .expected_change import (
     MAX_SOURCE_FILES,
     MAX_SOURCE_LINES,
@@ -62,7 +63,7 @@ from .patterns import (
 )
 from .receipt import load_trusted_locked_hashes, locked_hashes_digest, resolve_commit
 from .retry import check_answer
-from .strength import MAX_MUTANTS, compare_edited_tests, missed_bugs, split_results
+from .strength import MAX_MUTANTS, compare_edited_tests, edited_tests, missed_bugs, split_results
 
 MAX_OLD_CHECKS = 5  # each one is a full run of the tests
 VALID_MODES: Tuple[str, ...] = (
@@ -485,6 +486,7 @@ def validate_pr(
     analysis = analyze_diff(diff_text, extra_secret_patterns=extra_secret_patterns)
     checks["diff_analysis"] = analysis
 
+    test_edits: List[Dict[str, Any]] = []
     renamed: List[Dict[str, Any]] = []
     just_renames = bool(changed)
     for _status, path_a, path_b in changed:
@@ -512,7 +514,15 @@ def validate_pr(
         and not analysis["tautology_hits"]
         and not just_renames
     ):
-        reasons.append("tautological_test")
+        test_edits = [
+            {"path": path_b or path_a, "base_path": path_a, "old": read_blob(repo, base_sha, path_a), "new": read_blob(repo, head_sha, path_b or path_a)}
+            for _status, path_a, path_b in changed
+        ]
+        # An edit that keeps every check needs no new one. Whether the checks still run is measured below.
+        checks["edited_tests_only"] = {"accepted": False, "why": edit_problem(test_edits) or "the edited tests could not be measured"}
+        if edit_problem(test_edits):
+            reasons.append("tautological_test")
+            test_edits = []
     private: Dict[str, Any] = {}
     weakened: List[Dict[str, Any]] = []
     expectations: List[Dict[str, Any]] = []
@@ -719,6 +729,37 @@ def validate_pr(
                         item["status"] = "runs"
                     elif label not in unmarked:
                         item["status"] = "no_longer_runs" if label in ran_before else "never_ran"
+            if test_edits:
+
+                def reached(sha: str, use_old: bool) -> Optional[Tuple[set, Dict[str, str]]]:
+                    """Run the edited tests of one commit and return the labels they reached and all labels."""
+                    ran = tmp_parent / "ran.txt"
+                    ran.unlink(missing_ok=True)
+                    labels: Dict[str, str] = {}
+                    try:
+                        checkout_clean(checkout_dir, sha)
+                        for item in test_edits:
+                            marked = mark_checks(item["old"], item["new"], use_old, str(ran), item["path"])
+                            if marked is None:
+                                return None
+                            (checkout_dir / item["base_path" if use_old else "path"]).write_bytes(marked[0])
+                            labels.update(marked[1])
+                        run_command(test_cmd, checkout_dir, scrubbed_env, timeout_s=test_timeout_s)
+                    except subprocess.TimeoutExpired:
+                        return None
+                    finally:
+                        checkout_clean(checkout_dir, head_sha)
+                    return set(ran.read_text(encoding="utf-8").splitlines()) if ran.is_file() else set(), labels
+
+                now = reached(head_sha, use_old=False)
+                if now is not None and now[1]:
+                    # The base run is only needed for checks that did not run now: did they run before?
+                    before_run = reached(base_sha, use_old=True) if set(now[1]) - now[0] else (set(), {})
+                    if before_run is not None:
+                        problem = run_problem(before_run[0], now[0], now[1])
+                        checks["edited_tests_only"] = {"accepted": problem is None, "why": problem or CHECKS_KEPT}
+                elif now is not None:
+                    checks["edited_tests_only"] = {"accepted": True, "why": "only comments or layout changed"}
             if check_base_test_regression:
                 head_static_defs = count_static_test_defs(checkout_dir)
                 head_summary = parse_test_summary(last_out)
@@ -971,6 +1012,21 @@ def validate_pr(
         if gap["outcome"] == ACCEPTED and "mutation_inconclusive" in review_reasons:
             review_reasons.remove("mutation_inconclusive")  # no mutant fits the changed lines, but undoing them fails the test
         decide(gap, "missing_companion_test")
+
+    if test_edits:
+        compared = {item["path"]: item for item in checks.get("test_strength") or []}
+        for item in test_edits if checks["edited_tests_only"]["accepted"] else []:
+            result = compared.get(item["path"])
+            # The check can stay and still test nothing, for example `result = 5` in place of a call.
+            if result and result["lost_count"]:
+                why = f"after the edit {item['path']} catches fewer planted bugs than before"
+            elif edited_tests(item["old"], item["new"]) and not (result and result["caught_by_old"]):
+                why = f"planted bugs could not show that {item['path']} still protects as much"
+            else:
+                continue
+            checks["edited_tests_only"] = {"accepted": False, "why": why}
+        if not checks["edited_tests_only"]["accepted"]:
+            reasons.append("tautological_test")
 
     unproven = [item for item in renamed if item["status"] in ("not_measured", "no_longer_runs")]
     if unproven:  # a new name can also take a test out of the test command
