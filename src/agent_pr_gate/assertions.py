@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import copy
 import hashlib
 import textwrap
 import warnings
@@ -169,6 +170,83 @@ def _both_versions(base: Optional[bytes], head: Optional[bytes]) -> Iterator[Tup
         return
     for name in sorted(old.keys() & new.keys()):
         yield name, old[name], new[name]
+
+
+def _without_name(function: ast.AST) -> str:
+    """Dump a test with its decorators and arguments, but without its name and docstring."""
+    nameless = copy.copy(function)
+    nameless.name = "_"  # type: ignore[attr-defined]
+    if ast.get_docstring(function, clean=False) is not None:  # type: ignore[arg-type]
+        nameless.body = function.body[1:]  # type: ignore[attr-defined]
+    return ast.dump(nameless)
+
+
+def find_renamed_tests(base: Optional[bytes], head: Optional[bytes]) -> List[Tuple[str, str]]:
+    """Return (old name, new name) of the tests that got another name in the same class and nothing else.
+
+    A test whose code changed as well is not in the list, so it still counts as deleted.
+    """
+    if base is None or head is None:
+        return []
+    try:
+        old, new = _functions(base), _functions(head)
+        free: Dict[Tuple[str, str], List[str]] = {}
+        for name in new:
+            scope, _, bare = name.rpartition(".")
+            if name not in old and bare.startswith("test_"):
+                free.setdefault((scope, _without_name(new[name])), []).append(name)
+        renamed: List[Tuple[str, str]] = []
+        for name in old:
+            scope, _, bare = name.rpartition(".")
+            if name not in new and bare.startswith("test_"):
+                same = free.get((scope, _without_name(old[name])))
+                if same:  # one new test stands for one old test
+                    renamed.append((name, same.pop(0)))
+        return renamed
+    except (SyntaxError, ValueError, RecursionError):
+        return []
+
+
+def only_renames(base: Optional[bytes], head: Optional[bytes]) -> bool:
+    """Tell whether new test names are the only change in a test file."""
+    renamed = dict(find_renamed_tests(base, head))
+    if not renamed:
+        return False
+
+    def shape(source: bytes, names: Mapping[str, str]) -> str:
+        tree = ast.parse(source)
+
+        def visit(node: ast.AST, prefix: str) -> None:
+            for child in ast.iter_child_nodes(node):
+                if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    child.name = names.get(prefix + child.name, prefix + child.name).rpartition(".")[2]
+                    if ast.get_docstring(child, clean=False) is not None:
+                        child.body = child.body[1:]
+                elif isinstance(child, ast.ClassDef):
+                    visit(child, f"{prefix}{child.name}.")
+
+        visit(tree, "")
+        return ast.dump(tree)
+
+    return shape(base or b"", renamed) == shape(head or b"", {})
+
+
+def mark_start_of_tests(source: bytes, tests: Mapping[str, str], marker: str) -> Optional[bytes]:
+    """Make each test write its label to the file `marker` when it starts, or return None if that is not possible."""
+    try:
+        for name, label in tests.items():
+            first = _functions(source)[name].body[0]  # type: ignore[attr-defined]
+            at = min([first.lineno, *(d.lineno for d in getattr(first, "decorator_list", []))])
+            lines = source.decode("utf-8").splitlines(keepends=True)
+            indent = lines[at - 1][: len(lines[at - 1]) - len(lines[at - 1].lstrip())]
+            if len(indent.encode("utf-8")) != first.col_offset:
+                return None  # the test stands on one line
+            lines.insert(at - 1, f"{indent}with open({marker!r}, 'a', encoding='utf-8') as _marker: _marker.write({label + chr(10)!r})\n")
+            source = "".join(lines).encode("utf-8")
+            _functions(source)
+    except (KeyError, SyntaxError, ValueError, RecursionError):
+        return None
+    return source
 
 
 def _is_wider(old: Check, new: Check) -> bool:

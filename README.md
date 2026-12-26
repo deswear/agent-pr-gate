@@ -232,6 +232,10 @@ In `scoped_bugfix` mode the gate looks for the cause before it decides. The repo
 - A check in an existing Python test that became weaker while the number of assertions stayed the same is rejected as `assertion_weakened`: for example `assertEqual(x, 5)` changed to `assertTrue(x)`, `==` changed to `in`, or a wider tolerance. The report shows both versions and whether the old check still passes on the new code. It only compares checks of the same expression, so it does not catch every trick.
 - Deleted tests, relaxed assertions, edited locked files, protected paths and secrets are always rejected.
 
+### Renamed tests
+
+A Python test that only got a new name is not a deleted test. The gate accepts it when the class, decorators, arguments and body are the same (a docstring may change) and your test command still runs it under the new name (or ran neither before nor after). A test that was renamed and edited in the same PR counts as deleted, and so does a new name that the test command skips, for example because of `-k`. The report lists them in `checks.renamed_tests`. In other languages a renamed test still counts as deleted.
+
 ### Edited tests
 
 When a PR edits an existing Python test, the gate puts small bugs into the project functions that this test calls. It runs the old and the new version against the same bugs. A bug counts as lost when the old version caught it and now no test in the suite does. This also finds tests that kept their assertion but got an easier input.
