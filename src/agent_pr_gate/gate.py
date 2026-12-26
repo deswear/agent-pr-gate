@@ -550,7 +550,8 @@ def validate_pr(
             base_static_defs = count_static_test_defs(checkout_dir)
             base_rc, base_out = run_command(test_cmd, checkout_dir, scrubbed_env, timeout_s=test_timeout_s)
             base_summary = parse_test_summary(base_out)
-            checkout_clean(checkout_dir, head_sha)
+            # Nothing is built yet, so an ignored file here comes from the base run and could make a broken PR pass.
+            checkout_clean(checkout_dir, head_sha, remove_ignored=True)
         else:
             checkout_clean(checkout_dir, head_sha)
 

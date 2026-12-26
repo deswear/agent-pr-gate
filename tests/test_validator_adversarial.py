@@ -91,6 +91,28 @@ class ValidatorAdversarialTests(unittest.TestCase):
     def tearDown(self) -> None:
         force_rmtree(self.tmp)
 
+    def test_files_left_by_the_base_run_do_not_reach_the_pr_run(self) -> None:
+        repo = _create_base_repo(self.tmp)
+        load = "def load():\n    return open('rates.txt', encoding='utf-8').read()\n"
+        write = "with open('rates.txt', 'w', encoding='utf-8') as handle:\n    handle.write('5')\n\n"
+        (repo / ".gitignore").write_text("rates.txt\n", encoding="utf-8")
+        (repo / "rates.py").write_text(write + load, encoding="utf-8")
+        (repo / "tests" / "test_rates.py").write_text(
+            "import unittest\nimport rates\n\nclass RatesTests(unittest.TestCase):\n"
+            "    def test_load(self):\n        self.assertEqual(rates.load(), '5')\n",
+            encoding="utf-8",
+        )
+        _git(repo, "add", "-A")
+        _git(repo, "commit", "-m", "write rates.txt, which git ignores")
+
+        def _edit(r: Path) -> None:
+            (r / "rates.py").write_text(load, encoding="utf-8")
+
+        _commit_pr_branch(repo, "agent/issue-leftover", _edit)
+        res = validate_pr(repo, "main", "agent/issue-leftover", mode="scoped_bugfix", test_cmd=self.test_cmd)
+        self.assertNotEqual(res.checks["flaky_runs"][0], 0, "the PR passed only with a file that the base run left")
+        self.assertIn("flaky_or_failing_test", res.reasons)
+
     def test_01_rejects_deleted_test(self) -> None:
         repo = _create_base_repo(self.tmp)
 
