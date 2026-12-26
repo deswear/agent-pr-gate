@@ -10,7 +10,7 @@ When coding agents open pull requests, standard CI only tells you whether existi
 
 | Gate | What It Catches | Rejection Reason(s) |
 | --- | --- | --- |
-| **Protected Paths & Secret Guards** | Edits to workflows, governance files, lockfiles, deployment manifests, `.env*`, or hardcoded API keys/tokens | `protected_path_modified`, `secret_detected` |
+| **Protected Paths & Secret Guards** | Edits to workflows, governance files, lockfiles, deployment manifests, `.env*`, hardcoded API keys/tokens, or code that [sends or prints credentials](#code-that-takes-credentials) | `protected_path_modified`, `secret_detected`, `secret_access` |
 | **Scope & Diff Budget** | Source edits in `test_only` mode, edits outside `allowed_source_paths`, harness config edits, or oversized diffs | `source_code_touched_in_test_only`, `source_outside_allowlist`, `harness_config_modified`, `diff_too_large` |
 | **Anti-Gaming Test Diff Analysis** | Deleted tests, relaxed assertions, `@skip`/`xfail`/`test.only`, tautological assertions (`assert True`, `assertEqual(1, 1)`), missing companion tests | `test_deleted`, `assert_relaxed`, `tautological_test`, `missing_companion_test` |
 | **Edited Tests vs. Old Tests** | An edited Python test that catches fewer deliberate bugs than its old version, for example after its input got easier. A warning unless you [turn it on](#edited-tests) | `test_catches_less` |
@@ -231,6 +231,25 @@ In `scoped_bugfix` mode the gate looks for the cause before it decides. The repo
 - `needs_review` is never an approval: `approved` is `false`, the exit code is `3`, and the GitHub Action fails. Read `verdict` to tell it apart from a rejection.
 - A check in an existing Python test that became weaker while the number of assertions stayed the same is rejected as `assertion_weakened`: for example `assertEqual(x, 5)` changed to `assertTrue(x)`, `==` changed to `in`, or a wider tolerance. The report shows both versions and whether the old check still passes on the new code. It only compares checks of the same expression, so it does not catch every trick.
 - Deleted tests, relaxed assertions, edited locked files, protected paths and secrets are always rejected.
+
+### Code that takes credentials
+
+The gate rejects a PR as `secret_access` when it clearly takes credentials and sends, prints or encodes them:
+
+- in CI files: `toJSON(secrets)`, or a secret piped into `base64`, `rev` or `xxd`, which gets it past the log masking
+- the output of `env` or `printenv` piped into `curl`, `wget`, `nc` or an encoder
+- one commit that reads a credential file (`~/.aws/credentials`, a private SSH key, `.netrc`, `/proc/self/environ`, the cloud metadata address) or the whole environment, and sends data in the same file
+
+The gate checks every commit of the PR, so removing the line later does not help. It stops before it runs any code of the PR. `next-step` answers `reject` without another attempt, and only a person can take the PR up again. The report names the file and the commit. It says nothing about intent, and nobody gets blocked.
+
+Normal use is not rejected: a client that reads one key and calls its API, `docker login --password-stdin`, or `password: ${{ secrets.PYPI_TOKEN }}`. A workflow change still goes to a person as `protected_path_modified`, and the report lists the secrets the workflow did not use before. In 40 merged PRs and 5,139 commits of four open source projects the rule fired zero times. That measures false alarms, not how many attacks it finds.
+
+**This is not what protects your secrets.** It reads text, so code that hides what it does, a script it downloads, or a new dependency gets past it. A workflow can also run before the gate has finished. What protects them is a PR that never gets them:
+
+- Use `pull_request` for code from others. By default GitHub gives forks no secrets there. Do not check out PR code in `pull_request_target`.
+- Put release and deploy secrets in an environment with required reviewers.
+- Set the default `GITHUB_TOKEN` to read-only, and require approval for workflows of outside contributors.
+- Turn on push protection for secrets, and a required code owner review for `.github/`.
 
 ### Test-only PRs without a new check
 

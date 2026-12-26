@@ -63,6 +63,7 @@ from .patterns import (
 )
 from .receipt import load_trusted_locked_hashes, locked_hashes_digest, resolve_commit
 from .retry import check_answer
+from .secret_access import CI_FILES, new_secret_names, scan_commits
 from .strength import MAX_MUTANTS, compare_edited_tests, edited_tests, missed_bugs, split_results
 
 MAX_OLD_CHECKS = 5  # each one is a full run of the tests
@@ -396,6 +397,19 @@ def validate_pr(
 
     checks["changed_files"] = [c[1] for c in changed]
     checks["total_diff_lines"] = total_diff_lines
+
+    secret_access = scan_commits(repo, base_sha, head_sha)
+    if secret_access:
+        # Stop here: the build and test commands would run the code of the PR.
+        checks["secret_access"] = secret_access
+        return ValidationResult(approved=False, reasons=["secret_access"], checks=checks)
+    new_secrets = {
+        path: names
+        for path in dict.fromkeys(p for _status, a, b in changed for p in (a, b) if p and CI_FILES.match(p))
+        if (names := new_secret_names(read_blob(repo, base_sha, path), read_blob(repo, head_sha, path)))
+    }
+    if new_secrets:
+        checks["new_secrets_in_ci"] = new_secrets
 
     if not changed:
         reasons.append("empty_diff")
