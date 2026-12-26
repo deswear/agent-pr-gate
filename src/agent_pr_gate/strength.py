@@ -11,7 +11,7 @@ import time
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterator, List, Mapping, Optional, Sequence, Tuple
 
-from .assertions import _functions
+from .assertions import _functions, parse_quietly
 from .companion import changes_behaviour
 from .git_ops import run_command, split_command
 from .patterns import MUTATION_RULES, is_test_path
@@ -140,7 +140,7 @@ def _shared_code(source: bytes) -> List[str]:
             elif not (isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith("test")):
                 yield prefix + ast.dump(node)
 
-    return list(visit(ast.parse(source).body, ""))
+    return list(visit(parse_quietly(source).body, ""))
 
 
 def _mutants(

@@ -144,6 +144,13 @@ def _checks(function: ast.AST) -> Iterator[Check]:
             yield Check(found[0], found[1], found[2], ast.unparse(node), node.lineno, _expected(node), statements.get(id(node)))
 
 
+def parse_quietly(source: bytes | str) -> ast.Module:
+    """Parse Python without the warnings about odd escapes: the checked code is not our output."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        return ast.parse(source)
+
+
 def _functions(source: bytes) -> Dict[str, ast.AST]:
     out: Dict[str, ast.AST] = {}
 
@@ -154,9 +161,7 @@ def _functions(source: bytes) -> Dict[str, ast.AST]:
             elif isinstance(child, ast.ClassDef):
                 visit(child, f"{prefix}{child.name}.")
 
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")  # odd escapes in the checked code are not our output
-        visit(ast.parse(source), "")
+    visit(parse_quietly(source), "")
     return out
 
 
@@ -214,7 +219,7 @@ def only_renames(base: Optional[bytes], head: Optional[bytes]) -> bool:
         return False
 
     def shape(source: bytes, names: Mapping[str, str]) -> str:
-        tree = ast.parse(source)
+        tree = parse_quietly(source)
 
         def visit(node: ast.AST, prefix: str) -> None:
             for child in ast.iter_child_nodes(node):
