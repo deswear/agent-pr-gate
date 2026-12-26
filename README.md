@@ -245,6 +245,7 @@ What this does not stop:
 - The kinds of bugs are open source, so an agent can know them. It cannot know which ones are picked.
 - The tests of the PR run on the same machine as the gate. A hostile test could read the changed source while it runs and send it out. Run the gate without network access and on another machine than the agent if that matters to you.
 - On `pull_request`, GitHub takes the workflow file from the PR. The gate rejects changes to workflows, but a PR could remove the gate itself. Protect `.github/` with a required code owner review, or run the gate outside the repository.
+- It is a sample. In a trial on 18 real tests stripped of their assertions it noticed one: in most of the others the test still crashed on the bug, or another test caught it. Removed or weaker assertions are found by comparing the text of the checks. This comparison is for what that text does not show, such as an easier input.
 - Only Python tests started with `python -m ...` are compared, and only against functions the test reaches directly. Changes in `conftest.py` or shared test helpers are not compared. The report says when a file could not be compared.
 
 ## License
