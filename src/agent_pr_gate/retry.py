@@ -61,6 +61,9 @@ def next_step(report: Mapping[str, Any], attempt: int = 1, max_attempts: int = D
     result: Dict[str, Any] = {"action": "ask_human", "open_reasons": open_reasons}
     if not receipt.get("base_sha") or not receipt.get("head_sha"):
         raise ValueError("the report has no base and head commit")
+    if "secret_access" in open_reasons:
+        why = "the PR takes credentials and sends or prints them. It leaves the automatic path: no second attempt, only a person can take it up"
+        return {**result, "action": "reject", "why": why}
     refused = [reason for reason in open_reasons if reason in REFUSED_REASONS]
     if refused:
         return {**result, "action": "reject", "why": f"the old code and tests stay: {', '.join(refused)}"}
