@@ -30,7 +30,7 @@ RULES: Tuple[Tuple[re.Pattern[str], Any], ...] = (
 
 # Runs `python -m <module> <args>`, but only the wanted tests, and prints the project functions they call directly.
 _HARNESS = r"""
-import json, os, runpy, sys, threading, types
+import importlib.metadata, json, os, runpy, sys, threading, types
 
 module, wanted, trace = sys.argv[1], json.loads(sys.argv[2]), sys.argv[3] == "1"
 root = os.path.realpath(os.getcwd())
@@ -49,8 +49,19 @@ def pytest_collection_modifyitems(config, items):
             keep.append(item)
     items[:] = keep
 
-plugin = types.ModuleType("_agent_pr_gate_select")
+def pytest_ignore_collect(collection_path, config):
+    # Loading every other test file can take most of the time. A file named on the command line has to stay.
+    named = {norm(str(arg).split("::")[0]) for arg in config.args}
+    path = norm(str(collection_path))
+    return True if path.endswith(".py") and path not in wanted and path not in named else None
+
+plugin = types.ModuleType("_agent_pr_gate_select", "PYTEST_DONT_REWRITE")  # pytest warns about it otherwise
 plugin.pytest_collection_modifyitems = pytest_collection_modifyitems
+try:
+    if int(importlib.metadata.version("pytest").split(".")[0]) >= 7:  # older versions name the argument differently
+        plugin.pytest_ignore_collect = pytest_ignore_collect
+except (ImportError, ValueError):
+    pass
 sys.modules[plugin.__name__] = plugin
 os.environ["PYTEST_ADDOPTS"] = os.environ.get("PYTEST_ADDOPTS", "") + " -p " + plugin.__name__
 

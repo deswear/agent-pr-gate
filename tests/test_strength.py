@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import contextlib
+import importlib.util
 import io
 import json
 import sys
@@ -145,6 +146,14 @@ class TestStrengthTests(unittest.TestCase):
         tests = TESTS.replace("fee(LARGE, False), 190", "fee(300, False), 290")
         seeds = {self._validate(tests + f"# {i}\n", mutation_seed=None).private["test_strength"][0]["seed"] for i in range(2)}
         self.assertEqual(len(seeds), 2)
+
+    @unittest.skipUnless(importlib.util.find_spec("pytest"), "pytest is not installed")
+    def test_pytest_loads_only_the_edited_file(self) -> None:
+        # The other file fails when it is loaded, so the comparison works only if it stays out.
+        easy = TESTS.replace("fee(LARGE, False), 190", "fee(20, False), 20")
+        other = "import os\nif 'PYTEST_ADDOPTS' in os.environ:\n    raise RuntimeError('loaded')\n\n\ndef test_other():\n    assert os\n"
+        res = self._validate(easy, runner=("-m", "pytest", "-q", "-W", "error", "tests"), files={"tests/test_other.py": other})
+        self.assertIn("test_catches_less", res.reasons, res.checks)
 
     def test_edited_tests(self) -> None:
         new = TESTS.replace("fee(5, True), 10", "fee(6, True), 12")
