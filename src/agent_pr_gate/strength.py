@@ -19,6 +19,7 @@ from .patterns import MUTATION_RULES, is_test_path
 MAX_MUTANTS = 16  # per test file
 MAX_CONFIRMATIONS = 3  # full test runs per test file
 MAX_SINGLE_TESTS = 5
+MAX_USERS = 20  # test files that stand for all tests that use a shared file
 MARKER = "__AGENT_PR_GATE_TARGETS__:"
 RULES: Tuple[Tuple[re.Pattern[str], Any], ...] = (
     *MUTATION_RULES,
@@ -143,6 +144,47 @@ def _shared_code(source: bytes) -> List[str]:
     return list(visit(parse_quietly(source).body, ""))
 
 
+def _is_test_file(path: str) -> bool:
+    name = path.rsplit("/", 1)[-1]
+    return name.endswith(".py") and (name.startswith("test") or name.endswith("_test.py"))
+
+
+def is_shared_file(path: str) -> bool:
+    """Tell whether a file holds code for tests but no tests, such as conftest.py or a helper module."""
+    return path.endswith(".py") and is_test_path(path) and not _is_test_file(path)
+
+
+def tests_that_use(checkout_dir: Path, shared: str) -> List[str]:
+    """Return the test files that use a shared file: by import, also through another shared file, or as conftest.py."""
+    imports: Dict[str, set] = {}
+    for file in sorted(checkout_dir.rglob("*.py")):
+        path = file.relative_to(checkout_dir).as_posix()
+        if not is_test_path(path) or path.startswith("."):
+            continue
+        try:
+            tree = parse_quietly(file.read_bytes())
+        except (OSError, SyntaxError, ValueError, RecursionError):
+            continue
+        names = imports.setdefault(path, set())
+        for node in ast.walk(tree):
+            if isinstance(node, (ast.Import, ast.ImportFrom)):
+                parts = [getattr(node, "module", None) or "", *(alias.name for alias in node.names)]
+                names.update(part.rsplit(".", 1)[-1] for part in parts)
+    found, waiting = {shared}, [shared]
+    while waiting:
+        current = waiting.pop()
+        folder, _, name = current.rpartition("/")
+        module = folder.rsplit("/", 1)[-1] if name == "__init__.py" else name[:-3]
+        for path, names in imports.items():
+            if path in found:
+                continue
+            below = name == "conftest.py" and path.startswith(folder + "/" if folder else "")
+            if below or module in names:
+                found.add(path)
+                waiting.append(path)
+    return sorted(path for path in found if _is_test_file(path))
+
+
 def _mutants(
     checkout_dir: Path, targets: Sequence[Sequence[Any]], seed: str, limit: int, again: Sequence[Mapping[str, Any]] = ()
 ) -> List[Dict[str, Any]]:
@@ -242,8 +284,9 @@ def compare_edited_tests(
             return True, []
         (checkout_dir / path).write_bytes(content)
         try:
+            wanted = {path: [], **dict.fromkeys(users)} if users else {path: tests}  # a shared file has no tests of its own
             done = subprocess.run(
-                [*command[:at], "-B", "-c", _HARNESS, command[at + 1], json.dumps({path: tests}), str(int(trace)), *command[at + 2 :]],
+                [*command[:at], "-B", "-c", _HARNESS, command[at + 1], json.dumps(wanted), str(int(trace)), *command[at + 2 :]],
                 cwd=str(checkout_dir), env=env, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=limit,
             )  # fmt: skip
         except subprocess.TimeoutExpired:
@@ -253,11 +296,20 @@ def compare_edited_tests(
 
     for item in files:
         path, old, new = item["path"], item["old"], item["new"]
+        shared = is_shared_file(path)
+        if shared and _shared_code(old) == _shared_code(new):
+            continue
         tests = item.get("tests") or edited_tests(old, new)
-        if not tests:
+        users = tests_that_use(checkout_dir, path)[:MAX_USERS] if shared else []
+        if not tests and not shared:
             continue
         result: Dict[str, Any] = {"path": path, "tests": tests, "seed": seed, "targets": [], "mutants_tested": 0, "caught_by_old": 0, "lost": [], "tried_again": []}
         results.append(result)
+        if shared:
+            result["used_by"] = users
+            if not users:
+                result["status"] = "no_test_uses_it"
+                continue
         if not supported:
             result["status"] = "unsupported_runner"
             continue
@@ -267,13 +319,26 @@ def compare_edited_tests(
         started, limit = time.monotonic(), float(max(10, test_timeout_s))
         try:
             passed, targets = run(path, old, tests, trace=True)
-            if not passed:  # one old test may fail because the result changed; compare the others
+            if not passed and not shared:  # one old test may fail because the result changed; compare the others
                 singles = [(name, *run(path, old, [name], trace=True)) for name in tests[:MAX_SINGLE_TESTS]]
                 tests = [name for name, ok, _ in singles if ok]
                 targets = [target for _, ok, found in singles if ok for target in found]
+            if not passed and shared:  # some of its tests may need something this machine lacks; compare with the others
+                everyone, working, targets = users, [], []
+                for user in everyone:
+                    if time.monotonic() - began > time_budget_s / 2:
+                        break
+                    users = [user]
+                    ok, found = run(path, old, tests, trace=True)
+                    if ok:
+                        working.append(user)
+                        targets += found
+                users = working
+                result["used_by"] = users
+                result["left_out"] = [user for user in everyone if user not in users]
             targets = [t for t in dict.fromkeys(map(tuple, targets)) if not is_test_path(t[0])]
             result["targets"] = [f"{t[0]}:{t[2]}" for t in targets]
-            if not tests:
+            if not (users if shared else tests):
                 result["status"] = "old_test_fails_on_new_code"
                 continue
             result["tests"] = tests

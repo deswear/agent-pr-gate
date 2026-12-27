@@ -28,7 +28,7 @@ from .companion import needs_companion_test
 from .coverage_probe import run_python_changed_line_coverage
 from .data_age import MAX_DATA_AGE_S, check_data_stamps
 from .decisions import ACCEPTED, CODE_SUFFIXES, NEEDS_REVIEW, REJECTED, explain_diff_size, explain_missing_test
-from .edits import CHECKS_KEPT, edit_problem, mark_checks, run_problem
+from .edits import CHECKS_KEPT, changes_code, edit_problem, mark_checks, run_problem
 from .expected_change import (
     MAX_SOURCE_FILES,
     MAX_SOURCE_LINES,
@@ -77,7 +77,7 @@ from .rewritten import (
     with_new_names,
 )
 from .secret_access import CI_FILES, new_secret_names, scan_commits
-from .strength import MAX_MUTANTS, compare_edited_tests, edited_tests, missed_bugs, split_results
+from .strength import MAX_MUTANTS, compare_edited_tests, edited_tests, is_shared_file, missed_bugs, split_results
 from .version import __version__
 
 MAX_OLD_CHECKS = 5  # each one is a full run of the tests
@@ -881,6 +881,8 @@ def validate_pr(
                     if before_run is not None:
                         problem = run_problem(before_run[0], now[0], now[1])
                         checks["edited_tests_only"] = {"accepted": problem is None, "why": problem or CHECKS_KEPT}
+                elif now is not None and any(is_shared_file(item["path"]) for item in test_edits):
+                    checks["edited_tests_only"] = {"accepted": True, "why": "the tests that use the shared file catch the same planted bugs"}
                 elif now is not None:
                     checks["edited_tests_only"] = {"accepted": True, "why": "only comments or layout changed"}
             still_open: List[Dict[str, Any]] = []  # rewritten tests that the planted bugs have to settle
@@ -1192,7 +1194,7 @@ def validate_pr(
             # The check can stay and still test nothing, for example `result = 5` in place of a call.
             if result and result["lost_count"]:
                 why = f"after the edit {item['path']} catches fewer planted bugs than before"
-            elif edited_tests(item["old"], item["new"]) and not (result and result["caught_by_old"]):
+            elif (edited_tests(item["old"], item["new"]) or is_shared_file(item["path"]) and changes_code(item["old"], item["new"])) and not (result and result["caught_by_old"]):
                 why = f"planted bugs could not show that {item['path']} still protects as much"
             else:
                 continue

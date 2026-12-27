@@ -299,13 +299,15 @@ Normal use is not rejected: a client that reads one key and calls its API, `dock
 
 ### Test-only PRs without a new check
 
-A `test_only` PR that adds lines but no assertion is rejected as `tautological_test`, unless it only edits existing Python tests and leaves their protection alone. The gate accepts such an edit when all of this holds:
+A `test_only` PR that adds lines but no assertion is rejected as `tautological_test`, unless it only edits existing Python test files and leaves their protection alone. The gate accepts such an edit when all of this holds:
 
 - Every old check is still there, including expected errors and calls to check helpers. No skip was added, and a new test has a check of its own.
 - Your test command runs every edited test to its end, and every check that ran before still runs.
 - The old version catches at least one planted bug, and none of the bugs it catches gets past the suite after the edit (see [Edited tests](#edited-tests)). This is a sample, not a proof.
 
-An edit that only changes comments or layout is accepted too. `checks.edited_tests_only` says why an edit was or was not accepted. Edits to `conftest.py`, helper files and tests in other languages are still rejected.
+An edit that only changes comments or layout is accepted too. `checks.edited_tests_only` says why an edit was or was not accepted. Tests in other languages are still rejected.
+
+`conftest.py` and helper files have no tests of their own, so the gate compares them through the tests that use them. See [Shared test files](#shared-test-files). An edit that no test uses, or that the planted bugs cannot measure, is still rejected.
 
 ### Renamed tests
 
@@ -339,7 +341,15 @@ What this does not stop:
 - The tests of the PR run on the same machine as the gate. A hostile test could read the changed source while it runs and send it out. Run the gate without network access and on another machine than the agent if that matters to you.
 - On `pull_request`, GitHub takes the workflow file from the PR. The gate rejects changes to workflows, but a PR could remove the gate itself. Protect `.github/` with a required code owner review, or run the gate outside the repository.
 - It is a sample. In a trial on 18 real tests stripped of their assertions it noticed one: in most of the others the test still crashed on the bug, or another test caught it. Removed or weaker assertions are found by comparing the text of the checks. This comparison is for what that text does not show, such as an easier input.
-- Only Python tests started with `python -m ...` are compared, and only against functions the test reaches directly. Changes in `conftest.py` or shared test helpers are not compared. The report says when a file could not be compared.
+- Only Python tests started with `python -m ...` are compared, and only against functions the test reaches directly. The report says when a file could not be compared.
+
+#### Shared test files
+
+A change in `conftest.py` or a helper module can make many tests easier at once. The gate finds the test files that use the shared file, by import (also through another helper) or because they lie below the `conftest.py`. It runs them with the old and the new version of the shared file against the same planted bugs. The outcome is handled like that of an edited test. `used_by` in the report lists the test files.
+
+- Only the first 20 test files, sorted by path, are run. A bug counts as lost only when the whole suite misses it.
+- A test file that fails with the old shared file on the new code is left out and listed as `left_out`. If all of them fail, nothing is compared, and the report says so.
+- Files are matched by module name, so a file that imports another module of the same name is run too. Fixtures loaded through `pytest_plugins` strings or other plugins are not found.
 
 ## License
 
