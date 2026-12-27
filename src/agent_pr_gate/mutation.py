@@ -6,7 +6,7 @@ from typing import Any, Dict, List, Optional, Sequence
 
 from .companion import changes_behaviour
 from .git_ops import run_command
-from .patterns import MUTATION_RULES, is_protected_path, is_test_path, normalize_rel_path
+from .patterns import JS_SUFFIXES, MUTATION_RULES, is_protected_path, is_test_path, normalize_rel_path
 
 
 def discover_mutation_targets(
@@ -29,7 +29,7 @@ def discover_mutation_targets(
             or is_test_path(rel)
         ):
             continue
-        if path.suffix.lower() in {".py", ".js", ".mjs", ".ts", ".ps1", ".gd"}:
+        if path.suffix.lower() in {".py", ".ps1", ".gd", *JS_SUFFIXES}:
             targets.append(path)
     if preferred_diff_text:
         diff_lower = preferred_diff_text.lower()

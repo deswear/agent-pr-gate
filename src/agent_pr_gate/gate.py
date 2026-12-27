@@ -54,6 +54,7 @@ from .mutation import run_mutation_check
 from .no_test import CONFIRMED, NEEDS_PERSON, NOT_APPLIED, TEST_POSSIBLE, judge_no_test, limit_problem
 from .patterns import (
     ASSERT_LINE_PATTERNS,
+    JS_SUFFIXES,
     SECRET_CONTENT_PATTERNS,
     SECRET_ENV_SUBSTRINGS,
     SKIP_OR_XFAIL_PATTERNS,
@@ -65,6 +66,7 @@ from .patterns import (
     matches_any_glob,
     normalize_rel_path,
 )
+from .js_coverage import combine, run_js_changed_line_coverage
 from .receipt import load_trusted_locked_hashes, locked_hashes_digest, resolve_commit
 from .retry import TEST_GAP_REASONS, check_answer
 from .rewritten import (
@@ -1118,6 +1120,16 @@ def validate_pr(
                     ):
                         reasons.append("changed_line_coverage_low")
 
+            strict_coverage = checks.get("changed_line_coverage") or {}  # Python only
+            changed_js_lines = {path: lines for path, lines in changed_src_lines.items() if Path(path).suffix.lower() in JS_SUFFIXES}
+            if min_changed_line_coverage > 0 and changed_js_lines:
+                js_coverage = run_js_changed_line_coverage(checkout_dir, test_cmd, scrubbed_env, changed_js_lines, timeout_s=test_timeout_s)
+                checks["changed_line_coverage"] = combine(strict_coverage, js_coverage)
+                # A new way to measure must not reject PRs that passed so far. It only helps to decide when a test is missing.
+                if js_coverage["measured"] and js_coverage["coverage_ratio"] < min_changed_line_coverage:
+                    text = ", ".join(f"{path}: {', '.join(map(str, lines))}" for path, lines in js_coverage["uncovered_by_file"].items())
+                    checks.setdefault("warnings", []).append(f"the tests do not run these changed lines: {text}")
+
             if verify_base_revert and changed_source_files:
                 revert_dir = tmp_parent / "base_revert"
                 clone_isolated_repo(repo, revert_dir, base_sha, head_sha)
@@ -1172,8 +1184,8 @@ def validate_pr(
                 elif mut["mutants_tested"] == 0 or mut["mutants_killed"] == 0:
                     reasons.append("mutation_not_killed")
                 elif (
-                    checks.get("changed_line_coverage", {}).get("measured")
-                    and checks["changed_line_coverage"].get("total_lines", 0) > 0
+                    strict_coverage.get("measured")
+                    and strict_coverage.get("total_lines", 0) > 0
                     and mut.get("changed_line_mutants_tested", 0) > 0
                     and mut.get("changed_line_mutants_killed", 0) == 0
                 ):

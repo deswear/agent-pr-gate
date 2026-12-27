@@ -245,6 +245,9 @@ def is_protected_path(path_str: str, extra_protected_paths: Sequence[str] = ()) 
     return False
 
 
+JS_SUFFIXES = (".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts")
+
+
 def is_test_path(path_str: str) -> bool:
     """Return True if path_str matches common test directory or filename conventions."""
     norm = normalize_rel_path(path_str).lower()
@@ -252,13 +255,11 @@ def is_test_path(path_str: str) -> bool:
     basename = parts[-1]
     if any(p in {"tests", "test", "__tests__"} for p in parts[:-1]):
         return True
-    if basename.startswith("test_") and basename.endswith((".py", ".gd", ".js", ".mjs")):
+    if basename.startswith("test_") and basename.endswith((".py", ".gd", *JS_SUFFIXES)):
         return True
     if basename.endswith("_test.py"):
         return True
-    if basename.endswith(
-        (".test.js", ".spec.js", ".test.mjs", ".spec.mjs", ".test.ts", ".spec.ts", ".test.mts", ".spec.mts")
-    ):
+    if basename.endswith(tuple(kind + suffix for kind in (".test", ".spec") for suffix in JS_SUFFIXES)):
         return True
     return False
 

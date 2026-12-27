@@ -285,7 +285,7 @@ In `scoped_bugfix` mode the gate looks for the cause before it decides. The repo
 
 | Finding | Accepted | Needs review | Rejected |
 | --- | --- | --- | --- |
-| No new test assertion | Existing tests run every changed Python line and catch every deliberate break the gate made in them, with at least one break caught in each changed file | Only part of that holds, or the change cannot be measured (other languages, mutation turned off) | Existing tests run too few of the changed lines, or notice none of the breaks |
+| No new test assertion | Existing tests run every changed line and catch every deliberate break the gate made in them, with at least one break caught in each changed file | Only part of that holds, or the change cannot be measured (languages other than Python and JavaScript, mutation turned off) | Existing tests run too few of the changed lines, or notice none of the breaks |
 | Diff over 250 lines | At most 250 lines are outside tests, docs and comments | At most 250 lines are new or edited code, and the rest is moved, generated or data | More than 250 lines are new or edited code |
 
 - An accepted change without a new test means the existing tests check those lines. It does not prove that the PR fixed a bug. `--verify-base-revert` rejects such a PR.
@@ -312,6 +312,16 @@ Normal use is not rejected: a client that reads one key and calls its API, `dock
 - Put release and deploy secrets in an environment with required reviewers.
 - Set the default `GITHUB_TOKEN` to read-only, and require approval for workflows of outside contributors.
 - Turn on push protection for secrets, and a required code owner review for `.github/`.
+
+### JavaScript and TypeScript
+
+- Test files are found by name: `*.test.*` and `*.spec.*` with `js`, `jsx`, `mjs`, `cjs`, `ts`, `tsx`, `mts` or `cts`, and everything in `test`, `tests` and `__tests__`.
+- The gate measures which changed lines the tests run, with the coverage Node.js writes itself. So a change without a new test can be settled without a person, like in Python: accepted when the existing tests run the lines and catch the planted bugs, or sent back for a test.
+- Too few lines run with a new test in the PR is only a warning. In Python it is a rejection.
+
+This works when `--test-cmd` starts Node.js, npm or a runner such as mocha, ava or tape, and Node.js runs the files as they are. jest with babel, vitest and compiled TypeScript run changed code, so the gate does not measure them and a person decides, as before. On three open source projects, 3,885 of 3,889 lines got the same answer as from the coverage tool c8.
+
+Renamed tests, comparing single checks and planted bugs for edited tests are still Python only.
 
 ### Labels on test code
 
