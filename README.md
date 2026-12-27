@@ -313,6 +313,19 @@ Normal use is not rejected: a client that reads one key and calls its API, `dock
 - Set the default `GITHUB_TOKEN` to read-only, and require approval for workflows of outside contributors.
 - Turn on push protection for secrets, and a required code owner review for `.github/`.
 
+### Labels on test code
+
+The gate runs the tests of the PR, so it is worth knowing what new test code can do. When a Python test file does one of these for the first time, `checks.test_labels` and the summary say so:
+
+| Label | Examples | Effect |
+| --- | --- | --- |
+| `network` | `socket`, `requests`, `urllib.request` | only shown |
+| `process` | `subprocess`, `os.system` | only shown |
+| `environment` | `os.environ`, `os.getenv` | only shown |
+| `gate` | names this tool, `sys.settrace`, `sys.gettrace` | `needs_review` with `test_touches_gate` |
+
+Good tests use the first three too. In four open source projects, 97 of 990 commits that touch tests get one of them, and none gets `gate`. The label reads code, so hidden code gets past it.
+
 ### Test-only PRs without a new check
 
 A `test_only` PR that adds lines but no assertion is rejected as `tautological_test`, unless it only edits existing Python test files and leaves their protection alone. The gate accepts such an edit when all of this holds:

@@ -77,6 +77,7 @@ from .rewritten import (
     with_new_names,
 )
 from .secret_access import CI_FILES, new_secret_names, scan_commits
+from .test_labels import new_labels
 from .strength import MAX_MUTANTS, compare_edited_tests, edited_tests, is_shared_file, missed_bugs, split_results
 from .version import __version__
 
@@ -485,6 +486,16 @@ def validate_pr(
         checks["protected_paths_touched"] = sorted(set(protected_touched))
 
     review_reasons: List[str] = []
+    labels = [
+        label
+        for status, path_a, path_b in changed
+        if not status.startswith("D") and is_test_path(path_b or path_a)
+        for label in new_labels(path_b or path_a, read_blob(repo, base_sha, path_a), read_blob(repo, head_sha, path_b or path_a))
+    ]
+    if labels:
+        checks["test_labels"] = labels
+        if any(item["label"] == "gate" for item in labels):
+            review_reasons.append("test_touches_gate")
 
     def decide(decision: Dict[str, Any], reason: str) -> None:
         checks.setdefault("decisions", []).append(decision)

@@ -29,6 +29,7 @@ from .no_test import no_test_request
 from .receipt import load_trusted_locked_hashes, locked_hashes_digest, resolve_commit, verify_report
 from .retry import DEFAULT_MAX_ATTEMPTS, next_step
 from .signature import read_key, sign, signature_problem
+from .test_labels import MEANING
 from .version import __version__
 
 
@@ -154,6 +155,8 @@ def render_markdown_summary(result: ValidationResult) -> str:
     for path, names in result.checks.get("new_secrets_in_ci", {}).items():
         lines.append(f"- **New secrets in `{path}`:** {', '.join(f'`{name}`' for name in names)}")
 
+    for item in result.checks.get("test_labels", []):
+        lines.append(f"- **New in test `{item['path']}`:** {MEANING[item['label']]} ({', '.join(f'`{use}`' for use in item['uses'])})")
     lines += [f"- **Warning:** {text}" for text in result.checks.get("warnings", [])]
     lines += _render_strength(result.checks.get("test_strength", []))
 
@@ -238,6 +241,8 @@ def _render_text_summary(result: ValidationResult) -> str:
         parts.append(f"takes credentials: {item['path']} in commit {item['commit'][:12]}, {item['why']}")
     for path, names in result.checks.get("new_secrets_in_ci", {}).items():
         parts.append(f"new secrets in {path}: {', '.join(names)}")
+    for item in result.checks.get("test_labels", []):
+        parts.append(f"new in test {item['path']}: {MEANING[item['label']]} ({', '.join(item['uses'])})")
     parts += [f"warning: {text}" for text in result.checks.get("warnings", [])]
     for item in result.checks.get("test_strength", []):
         parts.append(f"edited test: {item['path']} {item['status']}, {item['lost_count']} bugs no longer caught")
