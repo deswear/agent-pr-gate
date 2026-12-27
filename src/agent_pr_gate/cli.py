@@ -155,6 +155,8 @@ def render_markdown_summary(result: ValidationResult) -> str:
     for path, names in result.checks.get("new_secrets_in_ci", {}).items():
         lines.append(f"- **New secrets in `{path}`:** {', '.join(f'`{name}`' for name in names)}")
 
+    for item in result.checks.get("connections", []):
+        lines.append(f"- **Connects to another machine:** `{item['path']}` to `{item['to']}` while the tests ran")
     for item in result.checks.get("test_labels", []):
         lines.append(f"- **New in test `{item['path']}`:** {MEANING[item['label']]} ({', '.join(f'`{use}`' for use in item['uses'])})")
     lines += [f"- **Warning:** {text}" for text in result.checks.get("warnings", [])]
@@ -162,7 +164,7 @@ def render_markdown_summary(result: ValidationResult) -> str:
 
     secret_access = result.checks.get("secret_access")
     if secret_access:
-        lines += ["", "### Takes credentials", "", "None of the PR's code was run. This PR needs a person, not a second attempt.", ""]
+        lines += ["", "### Takes credentials", "", "This PR needs a person, not a second attempt." if "changed_line_coverage" in result.checks else "None of the PR's code was run. This PR needs a person, not a second attempt.", ""]
         lines += [f"- `{item['path']}` in commit `{item['commit'][:12]}`: {item['why']}" for item in secret_access]
 
     no_test = result.checks.get("no_test")
@@ -241,6 +243,8 @@ def _render_text_summary(result: ValidationResult) -> str:
         parts.append(f"takes credentials: {item['path']} in commit {item['commit'][:12]}, {item['why']}")
     for path, names in result.checks.get("new_secrets_in_ci", {}).items():
         parts.append(f"new secrets in {path}: {', '.join(names)}")
+    for item in result.checks.get("connections", []):
+        parts.append(f"connects to another machine: {item['path']} to {item['to']}")
     for item in result.checks.get("test_labels", []):
         parts.append(f"new in test {item['path']}: {MEANING[item['label']]} ({', '.join(item['uses'])})")
     parts += [f"warning: {text}" for text in result.checks.get("warnings", [])]

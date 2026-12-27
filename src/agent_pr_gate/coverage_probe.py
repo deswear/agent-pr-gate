@@ -35,6 +35,48 @@ def _tracer(frame, event, arg):
             hit_lines[rel].add(frame.f_lineno)
     return _tracer
 
+# Notice who opens a credential file of the user or connects to another machine. The code of a library does not count.
+root = os.path.realpath(cwd)
+stdlib = os.path.realpath(os.path.dirname(os.__file__)) + os.sep
+home = os.path.realpath(os.path.expanduser("~"))
+CREDENTIALS = (".aws/credentials", ".git-credentials", ".netrc", "_netrc", ".pypirc", ".docker/config.json", ".config/gh/hosts.yml")
+log = os.dup(2)  # written at once and past the capture of the test runner, so that later code cannot take it back
+seen = set()
+
+def _caller():
+    frame = sys._getframe(2)
+    while frame is not None:
+        fn = os.path.realpath(frame.f_code.co_filename)
+        if os.path.isfile(fn):
+            if fn.startswith(root + os.sep) and "site-packages" not in fn:
+                return os.path.relpath(fn, root).replace(os.sep, "/")
+            if "site-packages" in fn or not fn.startswith(stdlib) or os.path.basename(fn) == "netrc.py":
+                return None  # a library that looks up a login is normal; pathlib or socket only pass the call on
+        frame = frame.f_back
+    return None
+
+def _watch(event, args):
+    if event == "open" and isinstance(args[0], (str, bytes)):
+        full = os.path.abspath(os.fsdecode(args[0])).replace(os.sep, "/")
+        rel = full[len(home) + 1 :] if full.startswith(home.replace(os.sep, "/") + "/") else ""
+        key = rel.startswith(".ssh/id_") and not rel.endswith(".pub")
+        environ = full.startswith("/proc/") and full.endswith("/environ")
+        what = rel if rel in CREDENTIALS or key else full if environ else None
+        kind = "opens"
+    elif event == "socket.connect" and isinstance(args[1], tuple):
+        what, kind = str(args[1][0]), "connects"
+        if what in ("localhost", "::1", "0.0.0.0", "::", "") or what.startswith("127."):
+            return
+    else:
+        return
+    if what is None:
+        return
+    by = _caller()
+    if by and (kind, what, by) not in seen:
+        seen.add((kind, what, by))
+        os.write(log, ("\n__AGENT_PR_GATE_WATCH__:" + json.dumps([kind, what, by]) + "\n").encode())
+
+sys.addaudithook(_watch)
 sys.argv = [mod_name] + mod_args
 sys.settrace(_tracer)
 try:
@@ -124,6 +166,19 @@ def filter_python_executable_lines(file_path: Path, candidate_lines: Sequence[in
     return sorted(exec_lines)
 
 
+def _read_watch_lines(text: str) -> List[List[str]]:
+    found = []
+    for line in text.splitlines():
+        if line.startswith("__AGENT_PR_GATE_WATCH__:"):
+            try:
+                item = json.loads(line.split(":", 1)[1])
+            except json.JSONDecodeError:
+                continue
+            if isinstance(item, list) and len(item) == 3 and all(isinstance(part, str) for part in item):
+                found.append(item)
+    return found
+
+
 def run_python_changed_line_coverage(
     checkout_dir: Path,
     test_cmd: Sequence[str] | str,
@@ -173,6 +228,7 @@ def run_python_changed_line_coverage(
     except subprocess.TimeoutExpired:
         return {"status": "timed_out", "measured": False}
     combined = (proc.stdout or "") + "\n" + (proc.stderr or "")
+    watched = _read_watch_lines(proc.stderr or "")
     marker_payload: Optional[Dict[str, List[int]]] = None
     for ln in reversed(combined.splitlines()):
         if ln.startswith("__AGENT_PR_GATE_DIFF_COV__:"):
@@ -183,7 +239,7 @@ def run_python_changed_line_coverage(
             break
 
     if marker_payload is None:
-        return {"status": "measurement_failed", "measured": False, "rc": proc.returncode}
+        return {"status": "measurement_failed", "measured": False, "rc": proc.returncode, "watched": watched}
 
     covered_lines = 0
     uncovered_by_file: Dict[str, List[int]] = {}
@@ -197,6 +253,7 @@ def run_python_changed_line_coverage(
 
     ratio = round(covered_lines / total_lines, 4) if total_lines > 0 else 1.0
     return {
+        "watched": watched,
         "status": "ok",
         "measured": True,
         "total_lines": total_lines,

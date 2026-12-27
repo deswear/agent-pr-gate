@@ -326,6 +326,17 @@ The gate runs the tests of the PR, so it is worth knowing what new test code can
 
 Good tests use the first three too. In four open source projects, 97 of 990 commits that touch tests get one of them, and none gets `gate`. The label reads code, so hidden code gets past it.
 
+### What the tests do while they run
+
+The gate reads the text of a PR, and code can hide what it does. So in the run that measures changed lines, the gate also watches the test process:
+
+- A file of the PR opens a credential file of the user, such as `~/.netrc`, `~/.aws/credentials` or `~/.ssh/id_*`, or `/proc/*/environ`: rejected as `secret_access`. The attempt counts, even if the file does not exist. A library that looks up a login does not count, and neither does a file of that name in a test folder.
+- A file of the PR connects to another machine: shown in `checks.connections`, nothing else.
+
+There is no decoy file. The gate sees the attempt before the file is opened, so a decoy would add nothing except a file in your home folder.
+
+This notices, it does not stop anything, and it only covers Python tests started with `python -m ...` in a PR that changes Python code. Other programs that a test starts are not watched, and code that looks for the watcher can get around it. To be safe, run the gate where there are no credentials.
+
 ### Test-only PRs without a new check
 
 A `test_only` PR that adds lines but no assertion is rejected as `tautological_test`, unless it only edits existing Python test files and leaves their protection alone. The gate accepts such an edit when all of this holds:

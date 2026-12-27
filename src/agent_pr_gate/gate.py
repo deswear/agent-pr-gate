@@ -1097,7 +1097,18 @@ def validate_pr(
                         changed_py_lines,
                         timeout_s=test_timeout_s,
                     )
+                    watched = cov.pop("watched", [])
                     checks["changed_line_coverage"] = cov
+                    touched = {path for change in changed for path in change[1:] if path}
+                    opened = [item for item in watched if item[0] == "opens" and item[2] in touched]
+                    if opened:
+                        reasons.append("secret_access")
+                        checks["secret_access"] = [
+                            {"path": by, "why": f"opened the credential file {what} while the tests ran", "commit": head_sha} for _, what, by in opened
+                        ]
+                    connections = [{"path": by, "to": what} for kind, what, by in watched if kind == "connects" and by in touched]
+                    if connections:
+                        checks["connections"] = connections
                     if cov["status"] == "timed_out":
                         review_reasons.append("coverage_not_measured")
                     if (
