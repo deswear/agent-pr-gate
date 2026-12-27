@@ -69,17 +69,21 @@ def edit_problem(files: Sequence[Mapping[str, Any]]) -> Optional[str]:
     return None
 
 
-def mark_checks(old: bytes, new: bytes, use_old: bool, marker: str, prefix: str) -> Optional[Tuple[bytes, Dict[str, str]]]:
+def mark_checks(
+    old: bytes, new: bytes, use_old: bool, marker: str, prefix: str, only: Optional[str] = None
+) -> Optional[Tuple[bytes, Dict[str, str]]]:
     """Make the edited tests write to the file `marker` before each check and at their end.
 
     Returns the marked old or new file and {label: what it stands for}, or None if a line cannot be marked. A check has the
-    same label in both versions.
+    same label in both versions. `only` limits this to one test that has the same name in both.
     """
     renamed = dict(find_renamed_tests(old, new))
     source = old if use_old else new
     functions = _functions(source)
     names = {name: name if use_old else renamed.get(name, name) for name in edited_tests(old, new)}
-    if not use_old:
+    if only is not None:
+        names = {only: only}
+    elif not use_old:
         known = {*_functions(old), *renamed.values()}
         names.update({name: name for name in functions if name not in known and name.rsplit(".", 1)[-1].startswith("test")})
     lines = source.decode("utf-8").splitlines(keepends=True)

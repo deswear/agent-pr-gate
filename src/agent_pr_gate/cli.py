@@ -158,6 +158,11 @@ def render_markdown_summary(result: ValidationResult) -> str:
         lines += ["", "### Takes credentials", "", "None of the PR's code was run. This PR needs a person, not a second attempt.", ""]
         lines += [f"- `{item['path']}` in commit `{item['commit'][:12]}`: {item['why']}" for item in secret_access]
 
+    rewritten = result.checks.get("rewritten_tests")
+    if rewritten:
+        lines += ["", "### Tests with a new name and new code", ""]
+        lines += [f"- `{i['path']}`: `{i['before']}` became `{i['after']}`. {i['status'].replace('_', ' ')}: {i['why']}" for i in rewritten]
+
     weakened = result.checks.get("weakened_assertions")
     if weakened:
         lines += ["", "### Assertions that check less than before", ""]
@@ -217,6 +222,8 @@ def _render_text_summary(result: ValidationResult) -> str:
         parts.append(f"{item['topic']}: {item['outcome']}, {item['why']}")
     for item in result.checks.get("changed_expectations", []):
         parts.append(f"expected result changed: {item['path']}:{item['line']} {item['test']}, {_expectation_text(item)}")
+    for item in result.checks.get("rewritten_tests", []):
+        parts.append(f"renamed and edited test: {item['path']} {item['before']} -> {item['after']}, {item['status']}, {item['why']}")
     for item in result.checks.get("secret_access", []):
         parts.append(f"takes credentials: {item['path']} in commit {item['commit'][:12]}, {item['why']}")
     for path, names in result.checks.get("new_secrets_in_ci", {}).items():

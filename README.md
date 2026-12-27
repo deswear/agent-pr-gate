@@ -263,7 +263,21 @@ An edit that only changes comments or layout is accepted too. `checks.edited_tes
 
 ### Renamed tests
 
-A Python test that only got a new name is not a deleted test. The gate accepts it when the class, decorators, arguments and body are the same (a docstring may change) and your test command still runs it under the new name (or ran neither before nor after). A test that was renamed and edited in the same PR counts as deleted, and so does a new name that the test command skips, for example because of `-k`. The report lists them in `checks.renamed_tests`. In other languages a renamed test still counts as deleted.
+A Python test that only got a new name is not a deleted test. The gate accepts it when the class, decorators, arguments and body are the same (a docstring may change) and your test command still runs it under the new name (or ran neither before nor after). A new name that the test command skips, for example because of `-k`, counts as deleted. The report lists them in `checks.renamed_tests`. In other languages a renamed test still counts as deleted.
+
+**New name and new code.** If a test is gone and a similar new test in the same class checks the same expression, the gate does not call it deleted at once. The new test sits a second exam:
+
+- Every old check is still there, at least as strict, and so is every value the old test used. No skip was added, and helpers in the file check as much as before.
+- Your test command runs the new test to its end, and every check in it runs.
+- The old version catches at least one planted bug on the new code, and none of those gets past the suite now (see [Edited tests](#edited-tests)). This is a sample, not a proof.
+
+| `checks.rewritten_tests` | What happens |
+| --- | --- |
+| `passed` | It counts as the same test. |
+| `failed` | Rejected as `renamed_test_weaker`. `next-step` sends it back to the agent with the reason, and rejects the PR after 3 requests. |
+| `not_measured` | No similar proof was possible, for example because the old test fails on the new code. It counts as deleted, as before. |
+
+Another expected value needs `--task-file` and goes to the [referee](#4-send-test-problems-back-to-the-agent). At most 5 tests per PR are measured.
 
 ### Edited tests
 
