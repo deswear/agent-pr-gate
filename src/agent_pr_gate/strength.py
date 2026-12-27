@@ -226,7 +226,7 @@ def compare_edited_tests(
 ) -> List[Dict[str, Any]]:
     """Compare old and new versions of edited test files on the new code.
 
-    `files` has `path` plus the `old` and `new` bytes. A break counts as lost when the old test catches it, the new file
+    `files` has `path` plus the `old` and `new` bytes, and optionally `tests`: the old tests to compare. A break counts as lost when the old test catches it, the new file
     does not, and the whole test suite does not either. The breaks are picked here, after the test was committed, and `seed`
     makes the choice repeatable. `again` holds breaks that an earlier answer missed. Every file gets a `status`, so that a skipped comparison shows.
     """
@@ -253,7 +253,7 @@ def compare_edited_tests(
 
     for item in files:
         path, old, new = item["path"], item["old"], item["new"]
-        tests = edited_tests(old, new)
+        tests = item.get("tests") or edited_tests(old, new)
         if not tests:
             continue
         result: Dict[str, Any] = {"path": path, "tests": tests, "seed": seed, "targets": [], "mutants_tested": 0, "caught_by_old": 0, "lost": [], "tried_again": []}

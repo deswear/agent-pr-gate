@@ -20,7 +20,7 @@ TEST_GAP_REASONS = {
     "mutation_not_killed",
 }
 UNMEASURABLE = {"measurement_failed", "timed_out", "unsupported_runner"}
-CHECK_REASONS = {"assertion_weakened", "old_check_missing", "test_catches_less"}
+CHECK_REASONS = {"assertion_weakened", "old_check_missing", "renamed_test_weaker", "test_catches_less"}
 # Doubt keeps the old code and the old tests. Nobody has to wait for a person.
 REFUSED_REASONS = {
     "expected_change_in_sensitive_path",
@@ -44,6 +44,10 @@ REWRITE = (
 CATCHES_LESS = (
     "tests_that_catch_less: after the edit, these tests miss bugs in the named functions that the old version caught. Compare with "
     "the old version at base_sha and cover the same behaviour again, for example with the old input or the old check."
+)
+RENAMED = (
+    "renamed_tests_to_fix: these tests got a new name and new code, and protect less than before. `why` says what is missing. "
+    "Compare with the old test at base_sha and bring its checks back, or put the old test back under its old name."
 )
 NO_SKIPS = "skips_to_remove: remove these skips. A test that does not run proves nothing."
 NO_WEAKENING = "Do not delete, skip or weaken existing tests."
@@ -86,17 +90,17 @@ def next_step(report: Mapping[str, Any], attempt: int = 1, max_attempts: int = D
         return {**result, "action": "reject", "why": f"not solved after {max_attempts} attempts, so the old code and tests stay"}
     gap = next((d for d in checks.get("decisions") or [] if d.get("topic") == "missing_test"), {})
     weakened = checks.get("weakened_assertions") or []
-    fields = ("path", "test", "before", "after")
-    restore = [{k: w[k] for k in fields} for w in weakened if w.get("old_check_on_new_code") == "passes"]
-    rewrite = [{k: w[k] for k in fields} for w in weakened if w.get("old_check_on_new_code") != "passes"]
+    fields = ("path", "test", "before", "after", "base_test")
+    restore = [{k: w[k] for k in fields if k in w} for w in weakened if w.get("old_check_on_new_code") == "passes"]
+    rewrite = [{k: w[k] for k in fields if k in w} for w in weakened if w.get("old_check_on_new_code") != "passes"]
     restore += [
-        {k: item[k] for k in fields}
+        {k: item[k] for k in fields if k in item}
         for item in checks.get("changed_expectations") or []
         if item["protection_lost"] and item.get("open") is False
     ]
     if "old_check_missing" in open_reasons:
         rewrite += [
-            {k: item[k] for k in fields}
+            {k: item[k] for k in fields if k in item}
             for item in checks.get("changed_expectations") or []
             if item.get("open")
             and (item["kind"] != "expected_value" or not item["exact"] or len(item["new_expected"]) != 1)
@@ -110,12 +114,18 @@ def next_step(report: Mapping[str, Any], attempt: int = 1, max_attempts: int = D
         for item in checks.get("test_strength") or []
         if item["lost_count"]
     ]
+    renamed = [
+        {k: item[k] for k in ("path", "before", "after", "why")}
+        for item in checks.get("rewritten_tests") or []
+        if item["status"] == "failed"
+    ]
     requirements = [
         *([] if rewrite else [TESTS_ONLY]),
         *(TEST_REQUIREMENTS if needs_failing_test else []),
         *([RESTORE] if restore else []),
         *([REWRITE] if rewrite else []),
         *([CATCHES_LESS] if lost else []),
+        *([RENAMED] if renamed else []),
         *([NO_SKIPS] if skips else []),
         NO_WEAKENING,
     ]
@@ -134,6 +144,7 @@ def next_step(report: Mapping[str, Any], attempt: int = 1, max_attempts: int = D
         "checks_to_restore": restore,
         "checks_to_rewrite": rewrite,
         "tests_that_catch_less": lost,
+        "renamed_tests_to_fix": renamed,
         "skips_to_remove": skips,
         "requirements": requirements,
     }
@@ -156,7 +167,10 @@ def check_answer(repo: Path, request: Mapping[str, Any], base_sha: str, head_sha
     missing = [
         item
         for item in [*(request.get("checks_to_restore") or []), *(request.get("checks_to_rewrite") or [])]
-        if not still_checked(read_blob(repo, head_sha, item["path"]), item["test"], item["before"])
+        if not any(
+            still_checked(read_blob(repo, head_sha, item["path"]), test, item["before"])
+            for test in {item["test"], item.get("base_test", item["test"])}  # the answer may use the old name again
+        )
     ]
     if missing:
         problems.append("old_check_missing")

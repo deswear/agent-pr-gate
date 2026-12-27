@@ -89,7 +89,7 @@ def referee_request(repo: Path, report: Mapping[str, Any], task: str) -> Dict[st
             "id": check_id(item["path"], item["test"], item["before"]),
             "test": item["test"],
             "old_check": item["before"],
-            "old_test": function_source(read_blob(repo, base_sha, item["path"]), item["test"]),
+            "old_test": function_source(read_blob(repo, base_sha, item["base_path"]), item.get("base_test", item["test"])),
         }
         for item in checks.get("changed_expectations") or []
         if item["kind"] == "expected_value" and item["exact"] and item.get("open")

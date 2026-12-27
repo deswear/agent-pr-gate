@@ -57,14 +57,16 @@ class RenamedTestsTests(unittest.TestCase):
     def test_renamed_and_weaker(self) -> None:
         weaker = "        self.assertIsNotNone(calc.add(2, 3))\n"
         res = self._check(HEAD + _method("test_sum_of_two", weaker) + _method("test_positive", POSITIVE))
-        self.assertIn("test_deleted", res.reasons)
+        self.assertIn("renamed_test_weaker", res.reasons)
+        self.assertFalse(res.approved)
         self.assertNotIn("renamed_tests", res.checks)
 
     def test_renamed_and_skipped(self) -> None:
         res = self._check(
             HEAD + "    @unittest.skip('later')\n" + _method("test_sum_of_two", ADD) + _method("test_positive", POSITIVE)
         )
-        self.assertIn("test_deleted", res.reasons)
+        self.assertIn("renamed_test_weaker", res.reasons)
+        self.assertFalse(res.approved)
 
     def test_one_new_test_does_not_stand_for_two_old_ones(self) -> None:
         base = HEAD + _method("test_add", ADD) + _method("test_add_again", ADD)
@@ -74,7 +76,8 @@ class RenamedTestsTests(unittest.TestCase):
 
     def test_a_name_that_was_taken_hides_the_other_test(self) -> None:
         res = self._check(HEAD + _method("test_positive", ADD) + _method("test_other", ADD.replace("5", "calc.add(3, 2)")))
-        self.assertIn("test_deleted", res.reasons)
+        self.assertIn("renamed_test_weaker", res.reasons)
+        self.assertFalse(res.approved)
 
     def test_a_rename_in_one_class_does_not_excuse_a_deletion_in_another(self) -> None:
         other = "\nclass OtherTests(unittest.TestCase):\n"

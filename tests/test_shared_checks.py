@@ -139,6 +139,7 @@ class FailureCategoryTests(unittest.TestCase):
             ("flaky_intermittent", ["flaky_or_failing_test"], {"failure_kind": "flaky_intermittent"}),
             ("deterministic_fail", ["flaky_or_failing_test"], {"failure_kind": "deterministic_fail"}),
             ("weak_tests", ["mutation_not_killed"], {}),
+            ("weak_tests", ["renamed_test_weaker"], {}),
             ("build_or_smoke_failed", ["smoke_failed"], {}),
             ("other", ["empty_diff"], {}),
         ]
