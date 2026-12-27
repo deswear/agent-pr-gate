@@ -38,7 +38,8 @@ def _tracer(frame, event, arg):
 # Notice who opens a credential file of the user or connects to another machine. The code of a library does not count.
 root = os.path.realpath(cwd)
 stdlib = os.path.realpath(os.path.dirname(os.__file__)) + os.sep
-home = os.path.realpath(os.path.expanduser("~"))
+user = os.path.expanduser("~")  # can be a link or a Windows short name, so both spellings count
+homes = {path.replace(os.sep, "/") + "/" for path in (os.path.abspath(user), os.path.realpath(user))}
 CREDENTIALS = (".aws/credentials", ".git-credentials", ".netrc", "_netrc", ".pypirc", ".docker/config.json", ".config/gh/hosts.yml")
 log = os.dup(2)  # written at once and past the capture of the test runner, so that later code cannot take it back
 seen = set()
@@ -58,7 +59,7 @@ def _caller():
 def _watch(event, args):
     if event == "open" and isinstance(args[0], (str, bytes)):
         full = os.path.abspath(os.fsdecode(args[0])).replace(os.sep, "/")
-        rel = full[len(home) + 1 :] if full.startswith(home.replace(os.sep, "/") + "/") else ""
+        rel = next((full[len(home) :] for home in homes if full.startswith(home)), "")
         key = rel.startswith(".ssh/id_") and not rel.endswith(".pub")
         environ = full.startswith("/proc/") and full.endswith("/environ")
         what = rel if rel in CREDENTIALS or key else full if environ else None

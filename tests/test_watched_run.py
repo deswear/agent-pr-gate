@@ -51,6 +51,18 @@ class WatchedRunTests(unittest.TestCase):
         res = self._check("from pathlib import Path\ntry:\n    (Path.home() / ('.net' + 'rc')).read_text()\nexcept OSError:\n    pass\n")
         self.assertIn("secret_access", res.reasons)
 
+    @unittest.skipIf(os.name == "nt", "a link needs extra rights on Windows")
+    def test_a_home_folder_behind_a_link_is_watched_too(self) -> None:
+        link = self.tmp / "link"
+        link.symlink_to(self.tmp / "home", target_is_directory=True)
+        by_link = READ.format(folder="os.path.expanduser('~')")
+        resolved = READ.format(folder="os.path.realpath(os.path.expanduser('~'))").replace("'.net'", "'.pypi'")
+        with mock.patch.dict(os.environ, {"HOME": str(link)}):
+            res = self._check(by_link + resolved)
+        why = " ".join(item["why"] for item in res.checks.get("secret_access", []))
+        self.assertIn(".netrc", why)
+        self.assertIn(".pypirc", why)
+
     def test_a_file_of_that_name_elsewhere_is_fine(self) -> None:
         res = self._check(READ.format(folder="os.getcwd()"))
         self.assertNotIn("secret_access", res.reasons)
