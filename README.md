@@ -14,6 +14,8 @@ When coding agents open pull requests, standard CI only tells you whether existi
 | **Scope & Diff Budget** | Source edits in `test_only` mode, edits outside `allowed_source_paths`, harness config edits, or oversized diffs | `source_code_touched_in_test_only`, `source_outside_allowlist`, `harness_config_modified`, `diff_too_large` |
 | **Anti-Gaming Test Diff Analysis** | Deleted tests, relaxed assertions, `@skip`/`xfail`/`test.only`, tautological assertions (`assert True`, `assertEqual(1, 1)`), missing companion tests | `test_deleted`, `assert_relaxed`, `tautological_test`, `missing_companion_test` |
 | **Edited Tests vs. Old Tests** | An edited Python test that catches fewer deliberate bugs than its old version, for example after its input got easier. A warning unless you [turn it on](#edited-tests) | `test_catches_less` |
+| **Checks Changed With Code** | In languages other than Python: a check that was changed or removed in a PR that also changes code. A warning unless you pass `--block-changed-assertions` | `assertion_changed_with_code` |
+| **Data Age** | A result computed from old data. Only runs when you pass `--data-stamps` | `stale_data` |
 | **Locked Harness SHA-256** | Tampering with pre-committed test suites or runner configs against a locked hash manifest | `locked_harness_tampered`, `locked_hashes_not_on_base` |
 | **Multi-Run Flake & Base-vs-PR Diff** | Intermittent or deterministic failures across `flaky_runs` (default 3x), plus same-environment comparison against `base_ref` | `flaky_or_failing_test` (with `preexisting_base_flake_or_failure` vs `pr_introduced_regression_or_flake`) |
 | **Base Test Count Regression** | Runtime test-count drops (`load_tests` filtering, dynamic test skips) vs `base_ref` | `test_count_regressed`, `skipped_test_increased` |
@@ -155,10 +157,33 @@ What this does not catch:
 
 The gate calls no model. Your script starts the agents, counts the attempts, and keeps the task, the request, the ruling and the report where the agent cannot write to them.
 
+### 5. Count false alarms
+
+Record each PR the gate did not approve, and let a person say whether that was right:
+
+```bash
+agent-pr-gate false-alarms record --log alarms.jsonl --item repo#12 --report report.json
+agent-pr-gate false-alarms wrong --log alarms.jsonl --item repo#12    # or: right
+agent-pr-gate false-alarms summary --log alarms.jsonl
+```
+
+`summary` counts rejections, judged rejections and false alarms, in total and for each reason. The rate only covers the PRs somebody judged. Keep the log where agents cannot write.
+
+### 6. Refuse old data
+
+If the change depends on data that ages, such as prices or a crawl, pass the time of each source:
+
+```bash
+echo '{"prices": "2026-01-02T11:30:00Z"}' > stamps.json
+agent-pr-gate validate ... --data-stamps stamps.json --max-data-age 3600
+```
+
+Old, future and unreadable times and an empty file reject the PR. The gate cannot check that the times are true.
+
 ## Python API
 
 ```python
-from agent_pr_gate import snapshot_harness_hashes, validate_pr
+from agent_pr_gate import failure_category, snapshot_harness_hashes, validate_pr
 
 locked = snapshot_harness_hashes(".", extra_paths=["tests/test_acceptance.py"])
 
@@ -174,8 +199,12 @@ result = validate_pr(
 )
 
 if not result.approved:
-    print("Rejected:", result.reasons)
+    print("Rejected:", result.reasons, failure_category(result))
 ```
+
+If your script merges without a person, pass `**UNATTENDED_OPTIONS`. It turns the warnings that somebody would have to read into rejections, and new checks of that kind come with the next version.
+
+`failure_category` puts a result into one group a script can act on: `passed`, `security_or_scope`, `base_already_red`, `flaky_intermittent`, `deterministic_fail`, `build_or_smoke_failed`, `weak_tests` or `other`. The report names the gate version in `checks.receipt.gate_version`.
 
 ## GitHub Action
 
