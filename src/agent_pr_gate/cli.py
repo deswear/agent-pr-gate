@@ -28,6 +28,7 @@ from .gate import build_secret_scrubbed_env, VALID_MODES, ValidationResult, snap
 from .no_test import no_test_request
 from .receipt import load_trusted_locked_hashes, locked_hashes_digest, resolve_commit, verify_report
 from .retry import DEFAULT_MAX_ATTEMPTS, next_step
+from .signature import read_key, sign, signature_problem
 from .version import __version__
 
 
@@ -399,6 +400,14 @@ def build_parser() -> argparse.ArgumentParser:
     ver.add_argument("--base", required=True, help="Base git ref or commit SHA the report must match")
     ver.add_argument("--head", default="HEAD", help="Head git ref or commit SHA the report must match (default: HEAD)")
     ver.add_argument("--locked-hashes", default=None, help="Also require the report to have used this lock file")
+    ver.add_argument("--key-file", default=None, help="Also require a valid signature by this key, see sign-report")
+    ver.add_argument("--signature", default=None, help="Signature file (default: the report path plus .sig)")
+
+    sig = subparsers.add_parser("sign-report", help="Sign a saved report, so that verify-report --key-file finds later changes.")
+    sig.add_argument("--report", required=True, help="JSON report written by validate --json-out")
+    sig.add_argument("--repo", default=".", help="Path to git repository; the key must be outside of it (default: .)")
+    sig.add_argument("--key-file", required=True, help="File with a secret of at least 32 bytes that the code of the PR cannot read")
+    sig.add_argument("--signature", default=None, help="Where to write the signature (default: the report path plus .sig)")
 
     nxt = subparsers.add_parser(
         "next-step",
@@ -653,9 +662,26 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             return 2
         return 0
 
+    if args.command == "sign-report":
+        try:
+            key = read_key(Path(args.repo), Path(args.key_file))
+            text = sign(Path(args.report).read_bytes(), key)
+            Path(args.signature or args.report + ".sig").write_text(text + "\n", encoding="utf-8")
+        except Exception as exc:
+            print(f"Report signing error: {exc}", file=sys.stderr)
+            return 2
+        print("agent-pr-gate: report signed")
+        return 0
+
     if args.command == "verify-report":
         try:
-            report = json.loads(Path(args.report).read_text(encoding="utf-8"))
+            content = Path(args.report).read_bytes()
+            report = json.loads(content.decode("utf-8"))
+            unsigned = None
+            if args.key_file:
+                unsigned = signature_problem(content, Path(args.signature or args.report + ".sig"), read_key(Path(args.repo), Path(args.key_file)))
+            elif args.signature:
+                raise ValueError("--signature needs --key-file")
             if not isinstance(report, dict):
                 raise ValueError("report must be a JSON object")
             repo = Path(args.repo)
@@ -673,10 +699,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         problems = verify_report(
             report, base_sha, head_sha, expected_locked_digest=digest, check_locked_digest=bool(args.locked_hashes)
         )
+        problems += [unsigned] if unsigned else []
         if problems:
             print("agent-pr-gate: report REJECTED\nreasons: " + ", ".join(problems))
             return 1
-        print(f"agent-pr-gate: report VALID (base={base_sha}, head={head_sha})")
+        print(f"agent-pr-gate: report VALID (base={base_sha}, head={head_sha}{', signature checked' if args.key_file else ''})")
         return 0
 
     return 2

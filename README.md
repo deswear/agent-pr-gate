@@ -88,7 +88,23 @@ Each report records the exact base SHA, head SHA and a digest of the locked hash
 agent-pr-gate verify-report --report agent-pr-gate-report.json --base main --head HEAD
 ```
 
-It uses the same exit codes. Add `--locked-hashes` to also require the same lock. The report is not signed, so take it from a place the PR author cannot write to, such as a CI artifact.
+It uses the same exit codes. Add `--locked-hashes` to also require the same lock. Without a signature it cannot tell whether somebody edited the file.
+
+**Sign the report** if it is stored or passed on before somebody acts on it:
+
+```bash
+openssl rand -hex 32 > /secure/gate.key      # once, outside the repository
+agent-pr-gate sign-report --report report.json --key-file /secure/gate.key          # after validate, writes report.json.sig
+agent-pr-gate verify-report --report report.json --key-file /secure/gate.key --base main --head HEAD
+```
+
+A changed report, another key or a missing signature is rejected. What this does not cover:
+
+- `validate` runs the code of the PR. If that code can read the key, it can sign anything. Keep the key away from the machine or user that runs `validate`, and call `sign-report` in a separate step that has it.
+- The signature covers the file from the moment it is signed. It does not prove that the report was right before that.
+- Whoever can verify can also sign, because both use the same key.
+
+On GitHub Actions, [artifact attestations](https://docs.github.com/en/actions/how-tos/secure-your-work/use-artifact-attestations/use-artifact-attestations) can sign the report without a key of your own, and anybody can check it with `gh attestation verify`. Put `actions/attest` in a second job that does not run PR code: a job with `id-token: write` that runs the tests would let the PR sign its own report. Private repositories need GitHub Enterprise Cloud for this.
 
 ### 4. Send test problems back to the agent
 
