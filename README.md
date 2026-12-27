@@ -111,7 +111,7 @@ agent-pr-gate next-step --report report.json --attempt 2 --output request.json
 
 The gate does not tell the agent which bugs an [edited test](#edited-tests) missed, only in which functions.
 
-**Missing test.** The new test has to fail without the change and pass with it, run the lines the request lists, and touch nothing but tests. A refactoring that changes no behaviour cannot pass this, so it ends in `reject`.
+**Missing test.** The new test has to fail without the change and pass with it, run the lines the request lists, and touch nothing but tests. If no such test can exist, see [No honest test](#no-honest-test).
 
 **Easier test.** The gate puts the old check back into the new test file and runs it on the new code. If it passes, the agent has to restore it. If it fails, the agent has to fix the code or write a check that is as strict as the old one: "must be 8" instead of "must be 7" is possible, "7 or 8" is not.
 
@@ -132,7 +132,24 @@ The question holds the task and the old test, not the new code, the new test or 
 
 Without `--task-file` a new expected result is only listed in the report.
 
-**After the merge.** The report of such a PR carries `automatic_change` with its files. Your merging script keeps a log, so that the change stays easy to revert:
+<a id="no-honest-test"></a>
+**No honest test.** Some changes have no test that is more than a copy of the change, such as a printed text or a refactoring. The agent then gives its reason instead of a test, and a second model decides:
+
+```bash
+agent-pr-gate no-test-request --report report.json --task-file task.md --reason-file reason.txt --output question.json
+# give question.json to a different model; save its answer as no-test.json
+agent-pr-gate validate ... --task-file task.md --no-test-ruling no-test.json --author-model model-a
+```
+
+| Answer of the second model | What happens |
+| --- | --- |
+| No honest test exists | The missing test is accepted, if nothing else is open and the change is small, not in a sensitive path, and reverts cleanly (the limits above). |
+| A test is possible | `next-step` sends its suggestion to the agent. This counts as an attempt. |
+| Not sure, the same model, or over a limit | `ask_human`. |
+
+This needs the second model to be right. It sees the code and the reason, both written by the author, so a persuasive reason can mislead it. The limits keep the damage small, they do not make the change correct.
+
+**After the merge.** The report of a PR that changed an expected result or went in without a test carries `automatic_change` with its files. Your merging script keeps a log, so that the change stays easy to revert:
 
 ```bash
 agent-pr-gate auto-log init --log auto-log.json                                          # once

@@ -51,6 +51,7 @@ from .git_ops import (
     run_git,
 )
 from .mutation import run_mutation_check
+from .no_test import CONFIRMED, NEEDS_PERSON, NOT_APPLIED, TEST_POSSIBLE, judge_no_test, limit_problem
 from .patterns import (
     ASSERT_LINE_PATTERNS,
     SECRET_CONTENT_PATTERNS,
@@ -65,7 +66,7 @@ from .patterns import (
     normalize_rel_path,
 )
 from .receipt import load_trusted_locked_hashes, locked_hashes_digest, resolve_commit
-from .retry import check_answer
+from .retry import TEST_GAP_REASONS, check_answer
 from .rewritten import (
     MAX_REWRITTEN,
     lost_check,
@@ -379,6 +380,7 @@ def validate_pr(
     answer_to: Optional[Mapping[str, Any]] = None,
     task_file: Optional[Path | str] = None,
     ruling: Optional[Mapping[str, Any]] = None,
+    no_test_ruling: Optional[Mapping[str, Any]] = None,
     author_model: Optional[str] = None,
     sensitive_path_globs: Optional[Sequence[str]] = None,
     max_expected_change_lines: int = MAX_SOURCE_LINES,
@@ -1208,6 +1210,31 @@ def validate_pr(
         reasons.append("test_deleted")
     if any(item["status"] == "failed" for item in rewritten):
         reasons.append("renamed_test_weaker")
+
+    if no_test_ruling is not None and (reasons or review_reasons):
+        if not {*reasons, *review_reasons} <= TEST_GAP_REASONS:
+            outcome, why = NOT_APPLIED, "a missing test is not the only open point"
+        else:
+            paths = list(dict.fromkeys(p for _status, a, b in changed for p in (a, b) if p))
+            task_text = load_task_text(repo, task_file, base_sha, head_sha) if task_file is not None else None
+            outcome, why = judge_no_test(no_test_ruling, task_text, base_sha, head_sha, author_model)
+            if outcome == CONFIRMED:
+                problem = limit_problem(paths, source_size(repo, base_sha, head_sha), max_expected_change_lines, sensitive_path_globs)
+                if problem is None:
+                    copy_dir = Path(tempfile.mkdtemp(prefix="agent_pr_gate_"))
+                    try:
+                        clone_isolated_repo(repo, copy_dir / "repo", base_sha, head_sha)
+                        problem = rehearse_revert(copy_dir / "repo", base_sha, head_sha, test_cmd, scrubbed_env, test_timeout_s)["problem"]
+                    finally:
+                        force_rmtree(copy_dir)
+                if problem:
+                    outcome, why = NEEDS_PERSON, problem
+                else:
+                    reasons, review_reasons = [], []
+                    checks["automatic_change"] = {"kind": "no_test", "files": paths}
+        checks["no_test"] = {"outcome": outcome, "why": why}
+        if outcome == TEST_POSSIBLE:
+            checks["no_test"]["suggested_test"] = no_test_ruling["suggested_test"]
 
     deduped_reasons = list(dict.fromkeys(reasons))
     deduped_review = [r for r in dict.fromkeys(review_reasons) if r not in deduped_reasons]

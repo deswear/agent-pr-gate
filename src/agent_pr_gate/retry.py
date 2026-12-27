@@ -34,7 +34,8 @@ TEST_REQUIREMENTS = [
     "The new test must fail when the changed source files are put back to base_sha, and pass on the new code.",
     "The tests must run every line in lines_not_run_by_tests.",
     "A test must fail when a line in lines_run_but_not_checked is broken.",
-    "If the change does not alter behaviour, no such test exists. Say so instead of writing one.",
+    "If no honest test exists, for example because no behaviour changes, write none. Give the reason instead, and your caller asks "
+    "a second model with `agent-pr-gate no-test-request`.",
 ]
 RESTORE = "checks_to_restore: the old check still passes on the new code. Put it back exactly as it was."
 REWRITE = (
@@ -49,6 +50,7 @@ RENAMED = (
     "renamed_tests_to_fix: these tests got a new name and new code, and protect less than before. `why` says what is missing. "
     "Compare with the old test at base_sha and bring its checks back, or put the old test back under its old name."
 )
+SUGGESTED = "suggested_test: a second model says that this test is possible. Write it, or a better one."
 NO_SKIPS = "skips_to_remove: remove these skips. A test that does not run proves nothing."
 NO_WEAKENING = "Do not delete, skip or weaken existing tests."
 
@@ -86,6 +88,9 @@ def next_step(report: Mapping[str, Any], attempt: int = 1, max_attempts: int = D
     needs_failing_test = any(reason in TEST_GAP_REASONS for reason in open_reasons) or bool(earlier.get("needs_failing_test"))
     if needs_failing_test and coverage.get("status") in UNMEASURABLE:
         return {**result, "why": "the gate cannot measure which changed lines the tests run"}
+    no_test = checks.get("no_test") or {}
+    if no_test.get("outcome") == "needs_person":
+        return {**result, "why": f"nobody could confirm that no honest test exists: {no_test['why']}"}
     if attempt > max_attempts:
         return {**result, "action": "reject", "why": f"not solved after {max_attempts} attempts, so the old code and tests stay"}
     gap = next((d for d in checks.get("decisions") or [] if d.get("topic") == "missing_test"), {})
@@ -126,6 +131,7 @@ def next_step(report: Mapping[str, Any], attempt: int = 1, max_attempts: int = D
         *([REWRITE] if rewrite else []),
         *([CATCHES_LESS] if lost else []),
         *([RENAMED] if renamed else []),
+        *([SUGGESTED] if no_test.get("suggested_test") else []),
         *([NO_SKIPS] if skips else []),
         NO_WEAKENING,
     ]
@@ -145,6 +151,7 @@ def next_step(report: Mapping[str, Any], attempt: int = 1, max_attempts: int = D
         "checks_to_rewrite": rewrite,
         "tests_that_catch_less": lost,
         "renamed_tests_to_fix": renamed,
+        "suggested_test": no_test.get("suggested_test"),
         "skips_to_remove": skips,
         "requirements": requirements,
     }

@@ -25,6 +25,7 @@ from .expected_change import MAX_SOURCE_LINES, load_task_text, referee_request
 from .false_alarms import record_rejection, set_verdict, summarize
 from .git_ops import clone_isolated_repo, force_rmtree
 from .gate import build_secret_scrubbed_env, VALID_MODES, ValidationResult, snapshot_harness_hashes, validate_pr
+from .no_test import no_test_request
 from .receipt import load_trusted_locked_hashes, locked_hashes_digest, resolve_commit, verify_report
 from .retry import DEFAULT_MAX_ATTEMPTS, next_step
 from .version import __version__
@@ -160,6 +161,10 @@ def render_markdown_summary(result: ValidationResult) -> str:
         lines += ["", "### Takes credentials", "", "None of the PR's code was run. This PR needs a person, not a second attempt.", ""]
         lines += [f"- `{item['path']}` in commit `{item['commit'][:12]}`: {item['why']}" for item in secret_access]
 
+    no_test = result.checks.get("no_test")
+    if no_test:
+        lines += ["", f"### No test possible: {no_test['outcome'].replace('_', ' ')}", "", no_test["why"]]
+
     rewritten = result.checks.get("rewritten_tests")
     if rewritten:
         lines += ["", "### Tests with a new name and new code", ""]
@@ -224,6 +229,8 @@ def _render_text_summary(result: ValidationResult) -> str:
         parts.append(f"{item['topic']}: {item['outcome']}, {item['why']}")
     for item in result.checks.get("changed_expectations", []):
         parts.append(f"expected result changed: {item['path']}:{item['line']} {item['test']}, {_expectation_text(item)}")
+    if "no_test" in result.checks:
+        parts.append(f"no test possible: {result.checks['no_test']['outcome']}, {result.checks['no_test']['why']}")
     for item in result.checks.get("rewritten_tests", []):
         parts.append(f"renamed and edited test: {item['path']} {item['before']} -> {item['after']}, {item['status']}, {item['why']}")
     for item in result.checks.get("secret_access", []):
@@ -358,6 +365,7 @@ def build_parser() -> argparse.ArgumentParser:
     val.add_argument("--answer-to", default=None, help="Request JSON from next-step that this head answers; keep it where the PR author cannot write")
     val.add_argument("--task-file", default=None, help="Text of the task. With it, a changed expected value needs a ruling instead of a note in the report")
     val.add_argument("--ruling", default=None, help="Answer of the referee to referee-request, as JSON")
+    val.add_argument("--no-test-ruling", default=None, help="Answer of the second model to no-test-request, as JSON")
     val.add_argument("--author-model", default=None, help="Model that wrote the PR; a ruling by the same model is refused")
     val.add_argument(
         "--sensitive-path",
@@ -406,6 +414,13 @@ def build_parser() -> argparse.ArgumentParser:
     ref.add_argument("--report", required=True, help="JSON report written by validate --json-out")
     ref.add_argument("--task-file", required=True, help="Text of the task, the same file as for validate")
     ref.add_argument("--output", default=None, help="Write the JSON to a file instead of stdout")
+
+    none = subparsers.add_parser("no-test-request", help="Ask a second model whether the author is right that no honest test exists.")
+    none.add_argument("--repo", default=".", help="Path to git repository (default: .)")
+    none.add_argument("--report", required=True, help="JSON report written by validate --json-out")
+    none.add_argument("--task-file", required=True, help="Text of the task, the same file as for validate")
+    none.add_argument("--reason-file", required=True, help="Text file with the reason that the author gave")
+    none.add_argument("--output", default=None, help="Write the JSON to a file instead of stdout")
 
     log = subparsers.add_parser(
         "auto-log", help="Keep automatic changes of an expected result easy to revert: cooldown per file and a switch."
@@ -477,6 +492,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             ruling = json.loads(Path(args.ruling).read_text(encoding="utf-8")) if args.ruling else None
             if ruling is not None and (not isinstance(ruling, dict) or not args.task_file):
                 raise ValueError("--ruling must be a JSON object and needs --task-file")
+            no_test_ruling = json.loads(Path(args.no_test_ruling).read_text(encoding="utf-8")) if args.no_test_ruling else None
+            if no_test_ruling is not None and (not isinstance(no_test_ruling, dict) or not args.task_file):
+                raise ValueError("--no-test-ruling must be a JSON object and needs --task-file")
             result = validate_pr(
                 repo_path=args.repo,
                 base_ref=args.base,
@@ -496,6 +514,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 max_data_age_s=args.max_data_age,
                 task_file=args.task_file,
                 ruling=ruling,
+                no_test_ruling=no_test_ruling,
                 author_model=args.author_model,
                 sensitive_path_globs=args.sensitive_path,
                 max_expected_change_lines=args.max_expected_change_lines,
@@ -557,7 +576,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             if args.action == "init":
                 create_log(path)
             elif args.action == "merged":
-                print("logged" if record_merge(path, report, args.commit) else "nothing to log: no expected result changed")
+                print("logged" if record_merge(path, report, args.commit) else "nothing to log: this was no automatic change")
             elif args.action == "reverted":
                 record_revert(path, args.commit)
             else:
@@ -599,19 +618,23 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         print(json.dumps(outcome, indent=2))
         return 0 if outcome["ok"] else 1
 
-    if args.command == "referee-request":
+    if args.command in ("referee-request", "no-test-request"):
         try:
             report = json.loads(Path(args.report).read_text(encoding="utf-8"))
             receipt = report["checks"]["receipt"]
             repo = Path(args.repo)
             task = load_task_text(repo, args.task_file, receipt["base_sha"], receipt["head_sha"])
-            question = json.dumps(referee_request(repo, report, task), indent=2) + "\n"
+            if args.command == "referee-request":
+                question = json.dumps(referee_request(repo, report, task), indent=2) + "\n"
+            else:
+                reason = Path(args.reason_file).read_text(encoding="utf-8")
+                question = json.dumps(no_test_request(repo, report, task, reason), indent=2) + "\n"
             if args.output:
                 Path(args.output).write_text(question, encoding="utf-8")
             else:
                 sys.stdout.write(question)
         except (OSError, ValueError, KeyError, TypeError) as exc:
-            print(f"Referee request error: {exc}", file=sys.stderr)
+            print(f"Request error: {exc}", file=sys.stderr)
             return 2
         return 0
 
