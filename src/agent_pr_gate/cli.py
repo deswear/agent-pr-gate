@@ -467,6 +467,15 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _read_answer(path: str) -> Dict[str, Any]:
+    """Read the answer of a model. An empty one, an error message or cut JSON counts as no answer, never as a yes."""
+    try:
+        answer = json.loads(Path(path).read_text(encoding="utf-8", errors="replace"))
+    except ValueError:
+        return {}
+    return answer if isinstance(answer, dict) else {}
+
+
 def main(argv: Optional[Sequence[str]] = None) -> int:
     """CLI entrypoint returning 0 (approved/ok), 1 (rejected), 2 (usage/input error), or 3 (needs human review)."""
     parser = build_parser()
@@ -507,12 +516,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 raise ValueError("--private-report must be outside the repository, where the PR author cannot read it")
             if answer_to is not None and not isinstance(answer_to, dict):
                 raise ValueError("--answer-to must be a JSON object")
-            ruling = json.loads(Path(args.ruling).read_text(encoding="utf-8")) if args.ruling else None
-            if ruling is not None and (not isinstance(ruling, dict) or not args.task_file):
-                raise ValueError("--ruling must be a JSON object and needs --task-file")
-            no_test_ruling = json.loads(Path(args.no_test_ruling).read_text(encoding="utf-8")) if args.no_test_ruling else None
-            if no_test_ruling is not None and (not isinstance(no_test_ruling, dict) or not args.task_file):
-                raise ValueError("--no-test-ruling must be a JSON object and needs --task-file")
+            if (args.ruling or args.no_test_ruling) and not args.task_file:
+                raise ValueError("--ruling and --no-test-ruling need --task-file")
+            ruling = _read_answer(args.ruling) if args.ruling else None
+            no_test_ruling = _read_answer(args.no_test_ruling) if args.no_test_ruling else None
             result = validate_pr(
                 repo_path=args.repo,
                 base_ref=args.base,

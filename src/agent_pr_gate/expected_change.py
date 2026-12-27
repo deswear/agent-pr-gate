@@ -151,8 +151,9 @@ def judge(
     no_question = [i for i in items if i["kind"] != "expected_value" or not i["exact"] or len(i["new_expected"]) != 1]
     if no_question:
         return "old_check_missing", [{"id": i["id"], "problem": _ruling_problem(i, None, "")} for i in no_question]
-    if task is None or ruling is None:
-        return "expected_change_unconfirmed", [{"id": i["id"], "problem": "no referee has answered yet"} for i in items]
+    if task is None or not ruling:
+        problem = "no referee has answered yet" if ruling is None else "not reviewed: the referee gave no readable answer"
+        return "expected_change_unconfirmed", [{"id": i["id"], "problem": problem} for i in items]
     model = str(ruling.get("model") or "").strip()
     general = None
     if ruling.get("base_sha") != base_sha or ruling.get("task_sha256") != _digest(task):

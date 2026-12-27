@@ -148,6 +148,14 @@ The question holds the task and the old test, not the new code, the new test or 
 
 Without `--task-file` a new expected result is only listed in the report.
 
+**How to run a second model.** Start it in an empty folder, without tools, MCP servers or your own settings, and give it only the question. A command line agent otherwise takes over what you have set up, which fills its context and lets it read more than the question. For Claude Code:
+
+```bash
+cd "$(mktemp -d)" && claude -p --tools "" --strict-mcp-config --mcp-config '{"mcpServers":{}}' --setting-sources "" < question.json > answer.json
+```
+
+An empty or broken answer, such as an error because the context was full, counts as not reviewed. It is never a yes.
+
 <a id="no-honest-test"></a>
 **No honest test.** Some changes have no test that is more than a copy of the change, such as a printed text or a refactoring. The agent then gives its reason instead of a test, and a second model decides:
 
@@ -162,6 +170,8 @@ agent-pr-gate validate ... --task-file task.md --no-test-ruling no-test.json --a
 | No honest test exists | The missing test is accepted, if nothing else is open and the change is small, not in a sensitive path, and reverts cleanly (the limits above). |
 | A test is possible | `next-step` sends its suggestion to the agent. This counts as an attempt. |
 | Not sure, the same model, or over a limit | `ask_human`. |
+
+The question holds the task, the change and the changed files. Of long files it shows only the lines near the change. A change of more than 24,000 characters or with a possible secret is not asked about, a person has to look at it.
 
 This needs the second model to be right. It sees the code and the reason, both written by the author, so a persuasive reason can mislead it. The limits keep the damage small, they do not make the change correct.
 

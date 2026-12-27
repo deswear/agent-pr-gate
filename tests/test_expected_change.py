@@ -270,6 +270,11 @@ class ExpectedChangeTests(unittest.TestCase):
             ruling.write_text(json.dumps(answer), encoding="utf-8")
             self.assertEqual(cli_main([*common, "--ruling", str(ruling), "--author-model", "model-a"]), 0)
             self.assertEqual(cli_main([*common, "--ruling", str(ruling), "--author-model", "model-b"]), 1)
+            ruling.write_text("Error: prompt is too long", encoding="utf-8")
+            self.assertEqual(cli_main([*common, "--ruling", str(ruling), "--json-out", str(report)]), 1)
+        result = json.loads(report.read_text(encoding="utf-8"))
+        self.assertIn("expected_change_unconfirmed", result["reasons"])
+        self.assertEqual(result["checks"]["expected_change"]["rulings"][0]["problem"], "not reviewed: the referee gave no readable answer")
 
 
 if __name__ == "__main__":
