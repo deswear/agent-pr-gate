@@ -20,13 +20,14 @@ from .auto_log import (
     reopen,
     revert_check,
 )
+from .data_age import MAX_DATA_AGE_S
 from .expected_change import MAX_SOURCE_LINES, load_task_text, referee_request
+from .false_alarms import record_rejection, set_verdict, summarize
 from .git_ops import clone_isolated_repo, force_rmtree
 from .gate import build_secret_scrubbed_env, VALID_MODES, ValidationResult, snapshot_harness_hashes, validate_pr
 from .receipt import load_trusted_locked_hashes, locked_hashes_digest, resolve_commit, verify_report
 from .retry import DEFAULT_MAX_ATTEMPTS, next_step
-
-__version__ = "0.3.0"
+from .version import __version__
 
 
 def _diff_lines(sign: str, code: str) -> List[str]:
@@ -107,6 +108,7 @@ def render_markdown_summary(result: ValidationResult) -> str:
     ]
     receipt = result.checks.get("receipt")
     if isinstance(receipt, dict):
+        lines.append(f"- **Gate version:** `{receipt.get('gate_version')}`")
         lines.append(f"- **Base commit:** `{receipt.get('base_sha')}`")
         lines.append(f"- **Head commit:** `{receipt.get('head_sha')}`")
     if result.reasons:
@@ -347,6 +349,9 @@ def build_parser() -> argparse.ArgumentParser:
         help="Additional secret regex as NAME=REGEX (repeatable)",
     )
     val.add_argument("--block-weaker-tests", action="store_true", help="Reject an edited test that catches fewer bugs than before; always on with --task-file and --answer-to")
+    val.add_argument("--block-changed-assertions", action="store_true", help="Reject changed checks in tests of other languages than Python when the PR also changes code")
+    val.add_argument("--data-stamps", default=None, help="JSON object of name->time of the data the run used; old, future or unreadable times reject")
+    val.add_argument("--max-data-age", type=float, default=MAX_DATA_AGE_S, help=f"Oldest allowed data in seconds (default: {MAX_DATA_AGE_S:g})")
     val.add_argument("--private-report", default=None, help="Also write which bugs were planted to this file, for the maintainer only; outside the repository")
     val.add_argument("--previous-private-report", default=None, help="Private report of the attempt before; the bugs it lists are tried again")
     val.add_argument("--mutation-seed", default=None, help="Repeat the choice of a private report (default: random; a known seed lets the author predict the bugs)")
@@ -413,6 +418,12 @@ def build_parser() -> argparse.ArgumentParser:
     log.add_argument("--max-reverts", type=int, default=MAX_REVERTS, help=f"Reverts that close the automatic path (default: {MAX_REVERTS})")
     log.add_argument("--window-hours", type=float, default=REVERT_WINDOW_HOURS, help=f"Time in which they count (default: {REVERT_WINDOW_HOURS:g})")
 
+    alarms = subparsers.add_parser("false-alarms", help="Count how often a rejection was wrong, for each reason.")
+    alarms.add_argument("action", choices=["record", "wrong", "right", "summary"], help="wrong and right are the verdict of a person")
+    alarms.add_argument("--log", required=True, help="JSON Lines log, kept where agents cannot write")
+    alarms.add_argument("--item", default=None, help="Name of the PR, for example repo#12 (all but summary)")
+    alarms.add_argument("--report", default=None, help="JSON report written by validate --json-out (record)")
+
     rev = subparsers.add_parser("revert-check", help="Revert a merged commit on the current branch in a copy and run the tests.")
     rev.add_argument("--repo", default=".", help="Path to git repository (default: .)")
     rev.add_argument("--commit", required=True, help="Merged commit to revert")
@@ -455,6 +466,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             previous = json.loads(Path(args.previous_private_report).read_text(encoding="utf-8")) if args.previous_private_report else None
             if previous is not None and not isinstance(previous, dict):
                 raise ValueError("--previous-private-report must be a JSON object")
+            stamps = json.loads(Path(args.data_stamps).read_text(encoding="utf-8")) if args.data_stamps else None
+            if stamps is not None and not isinstance(stamps, dict):
+                raise ValueError("--data-stamps must be a JSON object")
             private_path = Path(args.private_report).resolve() if args.private_report else None
             if private_path and private_path.is_relative_to(Path(args.repo).resolve()):
                 raise ValueError("--private-report must be outside the repository, where the PR author cannot read it")
@@ -477,6 +491,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 previous_private_report=previous,
                 mutation_seed=args.mutation_seed,
                 block_weaker_tests=args.block_weaker_tests,
+                block_changed_assertions=args.block_changed_assertions,
+                data_stamps=stamps,
+                max_data_age_s=args.max_data_age,
                 task_file=args.task_file,
                 ruling=ruling,
                 author_model=args.author_model,
@@ -547,6 +564,23 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 reopen(path)
         except (OSError, ValueError, KeyError, TypeError) as exc:
             print(f"Auto log error: {exc}", file=sys.stderr)
+            return 2
+        return 0
+
+    if args.command == "false-alarms":
+        try:
+            if args.action != "summary" and not args.item or args.action == "record" and not args.report:
+                raise ValueError("record needs --item and --report, wrong and right need --item")
+            path = Path(args.log)
+            if args.action == "record":
+                logged = record_rejection(path, json.loads(Path(args.report).read_text(encoding="utf-8")), args.item)
+                print("logged" if logged else "nothing to log: approved or already in the log")
+            elif args.action == "summary":
+                print(json.dumps(summarize(path), indent=2))
+            else:
+                set_verdict(path, args.item, false_alarm=args.action == "wrong")
+        except (OSError, ValueError, AttributeError) as exc:
+            print(f"False alarm log error: {exc}", file=sys.stderr)
             return 2
         return 0
 

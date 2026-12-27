@@ -8,6 +8,7 @@ import secrets
 import shlex
 import subprocess
 import tempfile
+from collections import Counter
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
@@ -25,6 +26,7 @@ from .assertions import (
 )
 from .companion import needs_companion_test
 from .coverage_probe import run_python_changed_line_coverage
+from .data_age import MAX_DATA_AGE_S, check_data_stamps
 from .decisions import ACCEPTED, CODE_SUFFIXES, NEEDS_REVIEW, REJECTED, explain_diff_size, explain_missing_test
 from .edits import CHECKS_KEPT, edit_problem, mark_checks, run_problem
 from .expected_change import (
@@ -75,6 +77,7 @@ from .rewritten import (
 )
 from .secret_access import CI_FILES, new_secret_names, scan_commits
 from .strength import MAX_MUTANTS, compare_edited_tests, edited_tests, missed_bugs, split_results
+from .version import __version__
 
 MAX_OLD_CHECKS = 5  # each one is a full run of the tests
 VALID_MODES: Tuple[str, ...] = (
@@ -91,6 +94,22 @@ DEFAULT_MAX_DIFF_LINES: Dict[str, int] = {
     "scoped_bugfix": 250,
     "feature_tdd": 400,
     "product_feature": 650,
+}
+
+
+# Options for a caller that merges without a person: warnings a person would read have to block there. A check that is
+# off by default and should be on for such a caller belongs in here, so that the caller gets it with the next version.
+UNATTENDED_OPTIONS: Dict[str, Any] = {"block_weaker_tests": True}
+
+SECURITY_OR_SCOPE_REASONS = {
+    "secret_access",
+    "secret_detected",
+    "protected_path_modified",
+    "harness_config_modified",
+    "locked_harness_tampered",
+    "locked_hashes_not_on_base",
+    "source_outside_allowlist",
+    "source_code_touched_in_test_only",
 }
 
 
@@ -117,6 +136,22 @@ class ValidationResult:
         public = asdict(self)
         del public["private"]
         return {**public, "verdict": self.verdict}
+
+
+def failure_category(result: ValidationResult) -> str:
+    """Put a result into one group that a script can act on, for example to retry a flaky run but not a security finding."""
+    reasons = set(result.reasons)
+    if reasons & SECURITY_OR_SCOPE_REASONS:
+        return "security_or_scope"
+    if "flaky_or_failing_test" in reasons:
+        if (result.checks.get("base_vs_pr_flake") or {}).get("classification") == "preexisting_base_flake_or_failure":
+            return "base_already_red"
+        return result.checks.get("failure_kind") or "other"
+    if reasons & {"build_failed", "smoke_failed"}:
+        return "build_or_smoke_failed"
+    if reasons & {"mutation_not_killed", "changed_line_mutant_not_killed", "renamed_test_weaker"}:
+        return "weak_tests"
+    return "passed" if result.approved else "other"
 
 
 def build_secret_scrubbed_env() -> Dict[str, str]:
@@ -267,6 +302,7 @@ def analyze_diff(
     tautology_hits: List[str] = []
     secret_hits: List[str] = []
     added_lines_in_tests = 0
+    assert_lines: Dict[str, List[Counter]] = {}  # for each test file: removed and added
 
     for line in diff_text.splitlines():
         if line.startswith("+++ "):
@@ -294,12 +330,14 @@ def analyze_diff(
                     tautology_hits.append(f"{current_file}:{content.strip()[:80]}")
                 if any(p.search(content) for p in ASSERT_LINE_PATTERNS):
                     added_asserts += 1
+                    assert_lines.setdefault(current_file, [Counter(), Counter()])[1][content.strip()] += 1
         elif line.startswith("-"):
             content = line[1:]
             if in_test:
                 removed_tests.extend(extract_test_names(content))
                 if any(p.search(content) for p in ASSERT_LINE_PATTERNS):
                     removed_asserts += 1
+                    assert_lines.setdefault(current_file, [Counter(), Counter()])[0][content.strip()] += 1
 
     deleted_test_names = [t for t in removed_tests if t not in added_tests]
     return {
@@ -310,6 +348,7 @@ def analyze_diff(
         "tautology_hits": tautology_hits,
         "secret_hits": secret_hits,
         "added_lines_in_tests": added_lines_in_tests,
+        "files_with_changed_asserts": [path for path, (old, new) in assert_lines.items() if old - new],
     }
 
 
@@ -346,6 +385,9 @@ def validate_pr(
     previous_private_report: Optional[Mapping[str, Any]] = None,
     mutation_seed: Optional[str] = None,
     block_weaker_tests: bool = False,
+    block_changed_assertions: bool = False,
+    data_stamps: Optional[Mapping[str, Any]] = None,
+    max_data_age_s: float = MAX_DATA_AGE_S,
 ) -> ValidationResult:
     """Run deterministic verification gates on a git diff between base_ref and head_ref.
 
@@ -385,11 +427,17 @@ def validate_pr(
         if lock_rel is not None:
             extra_protected_paths = [*extra_protected_paths, lock_rel]
     checks["receipt"] = {
+        "gate_version": __version__,
         "base_sha": base_sha,
         "head_sha": head_sha,
         "locked_hashes_sha256": locked_hashes_digest(locked_harness_hashes),
         "locked_hashes_source": locked_source,
     }
+
+    if data_stamps is not None:
+        checks["data_age"] = check_data_stamps(data_stamps, max_data_age_s)
+        if not checks["data_age"]["fresh"]:
+            reasons.append("stale_data")
 
     needs_failing_test = False
     if answer_to is not None:
@@ -483,7 +531,7 @@ def validate_pr(
                 reasons.append("diff_too_large")
         elif total_diff_lines > DEFAULT_MAX_DIFF_LINES[mode]:
             # Tests and moved code make a feature large more often than risky logic does. Only a limit set by the user blocks.
-            checks["warnings"] = [f"large diff: {total_diff_lines} lines, more than the usual {DEFAULT_MAX_DIFF_LINES[mode]} for {mode}"]
+            checks.setdefault("warnings", []).append(f"large diff: {total_diff_lines} lines, more than the usual {DEFAULT_MAX_DIFF_LINES[mode]} for {mode}")
         for status, path_a, path_b in changed:
             if status.startswith("D") and is_test_path(path_a):
                 reasons.append("test_deleted")
@@ -509,6 +557,15 @@ def validate_pr(
 
     analysis = analyze_diff(diff_text, extra_secret_patterns=extra_secret_patterns)
     checks["diff_analysis"] = analysis
+
+    # Python checks are compared one by one below. In other languages a changed check next to changed code is only pointed out.
+    changed_asserts = [path for path in analysis["files_with_changed_asserts"] if not path.endswith(".py")]
+    if changed_asserts and any(p and not is_test_path(p) for _status, a, b in changed for p in (a, b)):
+        checks["assertions_changed_with_code"] = changed_asserts
+        if block_changed_assertions:
+            reasons.append("assertion_changed_with_code")
+        else:
+            checks.setdefault("warnings", []).append(f"checks changed together with the code: {', '.join(changed_asserts)}")
 
     test_edits: List[Dict[str, Any]] = []
     renamed: List[Dict[str, Any]] = []
