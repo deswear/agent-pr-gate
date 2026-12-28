@@ -289,6 +289,7 @@ In `scoped_bugfix` mode the gate looks for the cause before it decides. The repo
 | Diff over 250 lines | At most 250 lines are outside tests, docs and comments | At most 250 lines are new or edited code, and the rest is moved, generated or data | More than 250 lines are new or edited code |
 
 - An accepted change without a new test means the existing tests check those lines. It does not prove that the PR fixed a bug. `--verify-base-revert` rejects such a PR.
+- A failure after the revert can also come from a test file that no longer loads, for example because it imports a function the PR added. For unittest and pytest the report names the tests that failed and the files that did not load. This only informs and does not change the decision.
 - A limit you set with `--max-diff-lines` is a hard cap on the whole diff.
 - `needs_review` is never an approval: `approved` is `false`, the exit code is `3`, and the GitHub Action fails. Read `verdict` to tell it apart from a rejection.
 - A check in an existing Python test that became weaker while the number of assertions stayed the same is rejected as `assertion_weakened`: for example `assertEqual(x, 5)` changed to `assertTrue(x)`, `==` changed to `in`, or a wider tolerance. The report shows both versions and whether the old check still passes on the new code. It only compares checks of the same expression, so it does not catch every trick.

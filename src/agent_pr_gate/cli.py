@@ -32,6 +32,8 @@ from .signature import read_key, sign, signature_problem
 from .test_labels import MEANING
 from .version import __version__
 
+MAX_NAMES_SHOWN = 10
+
 
 def _diff_lines(sign: str, code: str) -> List[str]:
     """Render code from the PR inside a fenced block that the code itself cannot close."""
@@ -144,6 +146,14 @@ def render_markdown_summary(result: ValidationResult) -> str:
 
     if "base_revert_rc" in result.checks:
         lines.append(f"- **Base-revert proof exit code:** `{result.checks['base_revert_rc']}`")
+        failures = result.checks.get("base_revert_failures") or {}
+        for label, names in (("Fails", failures.get("failed")), ("Does not load", failures.get("not_loaded"))):
+            if names:
+                shown = ", ".join("`" + name.replace("`", "'") + "`" for name in names[:MAX_NAMES_SHOWN])
+                more = f" and {len(names) - MAX_NAMES_SHOWN} more" if len(names) > MAX_NAMES_SHOWN else ""
+                lines.append(f"  - {label} without the change: {shown}{more}")
+        if failures.get("complete") and not failures["failed"]:
+            lines.append("  - No test ran and failed without the change, so this check alone does not show what the tests verify")
 
     mut = result.checks.get("mutation")
     if isinstance(mut, dict):

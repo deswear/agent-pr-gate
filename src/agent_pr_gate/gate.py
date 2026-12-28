@@ -266,6 +266,32 @@ def parse_test_summary(output: str) -> Dict[str, Any]:
     return {"runner": "unknown", "total": None, "passed": None, "skipped": None}
 
 
+def parse_failed_tests(output: str) -> Dict[str, Any]:
+    """Name the tests that failed in unittest or pytest output, apart from test files that did not even load."""
+    text = output or ""
+    failed: List[str] = []
+    not_loaded: List[str] = []
+    found = 0
+    for name, where in re.findall(r"^(?:FAIL|ERROR): (\S+) \(([^)\n]+)\)", text, re.M):
+        found += 1
+        if where.startswith("unittest.loader._FailedTest"):
+            not_loaded.append(name)
+        else:
+            failed.append(where if where.endswith(f".{name}") else f"{where}.{name}")
+    for name in re.findall(r"^(?:FAILED|ERROR) ([^\s:]+(?:::\S+)?)(?= - |[ \t]*$)", text, re.M):
+        found += 1
+        (failed if "::" in name else not_loaded).append(name)
+    # The kept output is cut at the start, so fewer names than the runner counted means that some are missing.
+    ends = re.findall(r"^FAILED \((.+)\)$|^=* ?(\d+ (?:failed|passed|skipped|errors?|warnings?)\b.*)$", text, re.M)
+    counts = re.findall(r"(?:failures|errors)=(\d+)|(\d+) (?:failed|errors?)\b", "".join(ends[-1])) if ends else []
+    expected = sum(int(a or b) for a, b in counts)
+    return {
+        "failed": list(dict.fromkeys(failed)),
+        "not_loaded": list(dict.fromkeys(not_loaded)),
+        "complete": 0 < expected <= found,
+    }
+
+
 def count_static_test_defs(checkout_dir: Path) -> int:
     """Count static test definitions across all test files in checkout_dir."""
     total = 0
@@ -1145,7 +1171,9 @@ def validate_pr(
                 if rev_rc == 0:
                     reasons.append("base_revert_did_not_fail")
                     checks["base_revert_output"] = rev_out[-1000:]
-                elif needs_failing_test:
+                else:
+                    checks["base_revert_failures"] = parse_failed_tests(rev_out)
+                if rev_rc != 0 and needs_failing_test:
                     # Mutants cannot test data and other languages. Putting back that file alone shows whether a test checks it.
                     for src_rel in [p for p in behaviour_files if not p.lower().endswith(".py")][:MAX_OLD_CHECKS]:
                         checkout_clean(revert_dir, head_sha)
