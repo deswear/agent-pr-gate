@@ -101,6 +101,11 @@ def _locked_change_status(change: Dict[str, Any]) -> str:
     return "matches the lock" if change["head_matches_lock"] else "does not match the lock"
 
 
+def _shown_names(names: Sequence[str]) -> str:
+    shown = ", ".join("`" + name.replace("`", "'") + "`" for name in names[:MAX_NAMES_SHOWN])
+    return shown + (f" and {len(names) - MAX_NAMES_SHOWN} more" if len(names) > MAX_NAMES_SHOWN else "")
+
+
 def render_markdown_summary(result: ValidationResult) -> str:
     """Render a concise Markdown summary suitable for GitHub Actions step summaries."""
     status = result.verdict.upper().replace("_", " ")
@@ -130,6 +135,10 @@ def render_markdown_summary(result: ValidationResult) -> str:
     if flaky is not None:
         lines.append(f"- **Test runs (`flaky_runs`):** `{flaky}` ({result.checks.get('failure_kind', '')})")
 
+    newly_skipped = result.checks.get("newly_skipped_tests")
+    if newly_skipped:
+        lines.append(f"- **Skipped now, but not before:** {_shown_names(newly_skipped)}")
+
     base_cmp = result.checks.get("base_vs_pr_flake")
     if isinstance(base_cmp, dict):
         lines.append(
@@ -149,9 +158,7 @@ def render_markdown_summary(result: ValidationResult) -> str:
         failures = result.checks.get("base_revert_failures") or {}
         for label, names in (("Fails", failures.get("failed")), ("Does not load", failures.get("not_loaded"))):
             if names:
-                shown = ", ".join("`" + name.replace("`", "'") + "`" for name in names[:MAX_NAMES_SHOWN])
-                more = f" and {len(names) - MAX_NAMES_SHOWN} more" if len(names) > MAX_NAMES_SHOWN else ""
-                lines.append(f"  - {label} without the change: {shown}{more}")
+                lines.append(f"  - {label} without the change: {_shown_names(names)}")
         if failures.get("complete") and not failures["failed"]:
             lines.append("  - No test ran and failed without the change, so this check alone does not show what the tests verify")
 

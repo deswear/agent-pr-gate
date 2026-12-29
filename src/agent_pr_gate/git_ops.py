@@ -185,13 +185,17 @@ def split_command(cmd: Sequence[str] | str) -> List[str]:
     return shlex.split(cmd, posix=True)
 
 
+KEPT_OUTPUT = 4000
+
+
 def run_command(
     cmd: Sequence[str] | str,
     cwd: Path,
     env: Dict[str, str],
     timeout_s: int = 120,
+    keep: int = KEPT_OUTPUT,
 ) -> Tuple[int, str]:
-    """Execute a command inside `cwd` with `env` and return (returncode, trailing_output)."""
+    """Execute a command inside `cwd` with `env` and return (returncode, the last `keep` characters of its output)."""
     cmd_args = split_command(cmd)
     proc = subprocess.run(
         cmd_args,
@@ -204,4 +208,4 @@ def run_command(
         timeout=max(10, int(timeout_s)),
     )
     output = (proc.stdout or "") + "\n" + (proc.stderr or "")
-    return proc.returncode, output[-4000:]
+    return proc.returncode, output[-keep:]

@@ -40,6 +40,7 @@ from .expected_change import (
     source_size,
 )
 from .git_ops import (
+    KEPT_OUTPUT,
     checkout_clean,
     clone_isolated_repo,
     count_diff_lines,
@@ -83,6 +84,7 @@ from .test_labels import new_labels
 from .strength import MAX_MUTANTS, compare_edited_tests, edited_tests, is_shared_file, missed_bugs, split_results
 from .version import __version__
 
+NAMES_OUTPUT = 1_000_000  # characters of verbose test output that are searched for test names
 MAX_OLD_CHECKS = 5  # each one is a full run of the tests
 VALID_MODES: Tuple[str, ...] = (
     "test_only",
@@ -290,6 +292,19 @@ def parse_failed_tests(output: str) -> Dict[str, Any]:
         "not_loaded": list(dict.fromkeys(not_loaded)),
         "complete": 0 < expected <= found,
     }
+
+
+def parse_skipped_tests(output: str) -> List[str]:
+    """Name the skipped and expected-to-fail tests in the verbose output (`-v`) of unittest or pytest."""
+    text = output or ""
+    names = [
+        where if where.endswith(f".{name}") else f"{where}.{name}"  # before Python 3.11 the brackets hold only the class
+        for name, where in re.findall(
+            r"^(\S+) \(([^)\n]+)\)(?:\n[^\n]*?)? \.\.\. (?:skipped\b|expected failure$)", text, re.M
+        )
+    ]
+    names += re.findall(r"^(\S+?::.+?) (?:SKIPPED|XFAIL)\b", text, re.M)
+    return list(dict.fromkeys(names))
 
 
 def count_static_test_defs(checkout_dir: Path) -> int:
@@ -728,8 +743,8 @@ def validate_pr(
         if check_base_test_regression:
             checkout_clean(checkout_dir, base_sha)
             base_static_defs = count_static_test_defs(checkout_dir)
-            base_rc, base_out = run_command(test_cmd, checkout_dir, scrubbed_env, timeout_s=test_timeout_s)
-            base_summary = parse_test_summary(base_out)
+            base_rc, base_full = run_command(test_cmd, checkout_dir, scrubbed_env, timeout_s=test_timeout_s, keep=NAMES_OUTPUT)
+            base_summary = parse_test_summary(base_full[-KEPT_OUTPUT:])
             # Nothing is built yet, so an ignored file here comes from the base run and could make a broken PR pass.
             checkout_clean(checkout_dir, head_sha, remove_ignored=True)
         else:
@@ -781,9 +796,10 @@ def validate_pr(
                 checks["smoke_output"] = s_out[-1500:]
 
         run_codes: List[int] = []
-        last_out = ""
+        last_out = full_out = ""
         for _ in range(max(1, flaky_runs)):
-            rc, out = run_command(test_cmd, checkout_dir, scrubbed_env, timeout_s=test_timeout_s)
+            rc, full_out = run_command(test_cmd, checkout_dir, scrubbed_env, timeout_s=test_timeout_s, keep=NAMES_OUTPUT)
+            out = full_out[-KEPT_OUTPUT:]
             run_codes.append(rc)
             last_out = out
             if rc != 0:
@@ -965,6 +981,10 @@ def validate_pr(
                     "base_summary": base_summary,
                     "head_summary": head_summary,
                 }
+                was_skipped, now_skipped = parse_skipped_tests(base_full), parse_skipped_tests(full_out)
+                if len(was_skipped) == base_summary["skipped"] and len(now_skipped) == head_summary["skipped"]:
+                    # Informs only: equal counts can hide that one test started to run and another one stopped.
+                    checks["newly_skipped_tests"] = [name for name in now_skipped if name not in was_skipped]
                 if head_static_defs < base_static_defs:
                     reasons.append("test_count_regressed")
                 if base_rc == 0:
