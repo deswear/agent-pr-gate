@@ -7,7 +7,7 @@ import subprocess
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Tuple
 
-from .git_ops import run_git
+from .git_ops import git_env, run_git
 from .patterns import normalize_rel_path
 
 
@@ -52,7 +52,7 @@ def _path_in_repo(repo: Path, lock_file: Path) -> Optional[str]:
 
 
 def _git_succeeds(repo: Path, *args: str) -> bool:
-    return subprocess.run(["git", "-C", str(repo), *args], capture_output=True).returncode == 0
+    return subprocess.run(["git", "-C", str(repo), *args], capture_output=True, env=git_env()).returncode == 0
 
 
 def load_trusted_locked_hashes(

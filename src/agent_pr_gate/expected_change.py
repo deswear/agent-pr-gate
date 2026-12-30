@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from .assertions import check_id, function_source
-from .git_ops import read_blob, run_command, run_git
+from .git_ops import git_env, read_blob, run_command, run_git
 from .patterns import is_test_path, matches_any_glob
 from .receipt import _git_succeeds, _path_in_repo
 
@@ -196,7 +196,12 @@ def rehearse_revert(
     def git(*args: str) -> subprocess.CompletedProcess:
         identity = ["-c", "user.name=agent-pr-gate", "-c", "user.email=agent-pr-gate@localhost", "-c", "commit.gpgsign=false"]
         return subprocess.run(
-            ["git", "-C", str(checkout_dir), *identity, *args], capture_output=True, text=True, encoding="utf-8", errors="replace"
+            ["git", "-C", str(checkout_dir), *identity, *args],
+            capture_output=True,
+            env=git_env(),
+            text=True,
+            encoding="utf-8",
+            errors="replace",
         )
 
     steps = (
