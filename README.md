@@ -82,7 +82,12 @@ Exit codes:
 
 ### 3. Check a saved report before relying on it
 
-With `-v` in a unittest or pytest command, the report also names every test that is skipped now but was not before (`checks.newly_skipped_tests`). Equal skip counts can hide that one test started to run and another one stopped. This only informs, it does not change the verdict.
+With `-v` in a unittest or pytest command, the report also names the tests that stopped running. This only informs, it does not change the verdict:
+
+- `checks.newly_skipped_tests`: skipped now, but not before.
+- `checks.no_longer_listed_tests`: ran before and is not in the test run any more, for example because the runner config leaves it out.
+
+Equal test counts can hide both, when another test takes the place. A Python test that the gate recognises under its new name or in its moved file is not listed. When the output does not name every test, the report says "unknown".
 
 Each report records the exact base SHA, head SHA and a digest of the locked hashes under `checks.receipt`. `verify-report` rejects a report that was produced for other commits, for example when the branch was amended after it passed:
 
