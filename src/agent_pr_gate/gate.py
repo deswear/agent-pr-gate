@@ -71,6 +71,7 @@ from .patterns import (
 )
 from .js_coverage import combine, run_js_changed_line_coverage
 from .receipt import load_trusted_locked_hashes, locked_hashes_digest, resolve_commit
+from .removed_tests import deleted_tests, explain_removed_tests, read_removal_notes
 from .retry import TEST_GAP_REASONS, check_answer
 from .rewritten import (
     MAX_REWRITTEN,
@@ -1285,6 +1286,27 @@ def validate_pr(
         reasons.append("test_deleted")
     if any(item["status"] == "failed" for item in rewritten):
         reasons.append("renamed_test_weaker")
+
+    # Informs only: which tests are gone, and whether the author named them in a commit message.
+    kept = {
+        f"{item['base_path']}::{item['before'].replace('.', '::')}"
+        for item in renamed + rewritten
+        if item["status"] not in ("not_measured", "no_longer_runs")
+    }
+    test_files = [
+        (path_a, read_blob(repo, base_sha, path_a), read_blob(repo, head_sha, path_b or path_a) if is_test_path(path_b or path_a) else None)
+        for status, path_a, path_b in changed
+        if is_test_path(path_a) and not status.startswith("C")
+    ]
+    removed_tests, unmatched_notes = explain_removed_tests(
+        [test for test in deleted_tests(test_files) if test not in kept],
+        checks.get("no_longer_listed_tests", []),
+        read_removal_notes(repo, base_sha, head_sha),
+    )
+    if removed_tests:
+        checks["removed_tests"] = removed_tests
+    if unmatched_notes:
+        checks["removal_notes_without_match"] = unmatched_notes
 
     if no_test_ruling is not None and (reasons or review_reasons):
         if not {*reasons, *review_reasons} <= TEST_GAP_REASONS:

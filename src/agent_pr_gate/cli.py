@@ -33,6 +33,7 @@ from .test_labels import MEANING
 from .version import __version__
 
 MAX_NAMES_SHOWN = 10
+MAX_REASON_SHOWN = 300
 
 
 def _diff_lines(sign: str, code: str) -> List[str]:
@@ -106,6 +107,24 @@ def _shown_names(names: Sequence[str]) -> str:
     return shown + (f" and {len(names) - MAX_NAMES_SHOWN} more" if len(names) > MAX_NAMES_SHOWN else "")
 
 
+def _render_removed_tests(checks: Dict[str, Any]) -> List[str]:
+    """Render the tests that are gone: first those without a note, then those the author named, then notes that fit nothing."""
+    removed = checks.get("removed_tests", [])
+    silent = [item["test"] for item in removed if not item["declared"]]
+    noted = [item for item in removed if item["declared"]]
+    lines = [f"- **Gone without a note:** {_shown_names(silent)}"] if silent else []
+    if noted:
+        lines.append("- **Removed on purpose, says the author (nobody confirmed it):**")
+        for item in noted[:MAX_NAMES_SHOWN]:
+            reason = _shown_names([item["reason"][:MAX_REASON_SHOWN]]) if item["reason"] else "no reason given"
+            lines.append(f"  - {_shown_names([item['test']])}: {reason}")
+        if len(noted) > MAX_NAMES_SHOWN:
+            lines.append(f"  - and {len(noted) - MAX_NAMES_SHOWN} more, listed in the JSON report")
+    for note in checks.get("removal_notes_without_match", [])[:MAX_NAMES_SHOWN]:
+        lines.append(f"- **Note without a missing test:** {_shown_names([note['name']])}, {note['problem']}")
+    return lines
+
+
 def render_markdown_summary(result: ValidationResult) -> str:
     """Render a concise Markdown summary suitable for GitHub Actions step summaries."""
     status = result.verdict.upper().replace("_", " ")
@@ -143,6 +162,8 @@ def render_markdown_summary(result: ValidationResult) -> str:
         lines.append(f"- **Ran before, not in the test run any more:** {_shown_names(no_longer_listed)}")
     if result.checks.get("test_names_known") is False:
         lines.append("- **Tests that stopped running:** unknown, the test output does not name every test (`-v` in unittest or pytest does)")
+
+    lines += _render_removed_tests(result.checks)
 
     base_cmp = result.checks.get("base_vs_pr_flake")
     if isinstance(base_cmp, dict):

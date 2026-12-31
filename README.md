@@ -89,6 +89,17 @@ With `-v` in a unittest or pytest command, the report also names the tests that 
 
 Equal test counts can hide both, when another test takes the place. A Python test that the gate recognises under its new name or in its moved file is not listed. When the output does not name every test, the report says "unknown".
 
+**Tests removed on purpose.** Name the test and the reason in a commit message of the PR:
+
+```
+Removes-test: tests/test_export.py::T::test_csv - the CSV export is gone
+Removes-test: "renders the old list" - replaced by the table
+```
+
+The report then keeps apart the missing tests that the author named and those that disappeared without a word (`checks.removed_tests`). It lists tests that are deleted from a test file, also when the whole file is gone, and with `-v` tests that left the run. A short name such as `test_csv` is enough when it fits only one missing test. A note that fits no missing test is listed too, in `checks.removal_notes_without_match`.
+
+A note does not change the verdict: a PR rejected as `test_deleted` stays rejected. It is the author's own claim, and the gate does not check the reason.
+
 Each report records the exact base SHA, head SHA and a digest of the locked hashes under `checks.receipt`. `verify-report` rejects a report that was produced for other commits, for example when the branch was amended after it passed:
 
 ```bash
