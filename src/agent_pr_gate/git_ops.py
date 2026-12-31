@@ -11,6 +11,30 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from .patterns import is_protected_path, is_test_path, normalize_rel_path
 
+# Variables that tell git which repository, index or object store to use. A git hook sets some of them, and they win
+# over `git -C`. Without this, a step meant for the temporary copy can act on the caller's repository.
+GIT_REPO_ENV = frozenset(
+    {
+        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+        "GIT_COMMON_DIR",
+        "GIT_DIR",
+        "GIT_GRAFT_FILE",
+        "GIT_IMPLICIT_WORK_TREE",
+        "GIT_INDEX_FILE",
+        "GIT_NAMESPACE",
+        "GIT_OBJECT_DIRECTORY",
+        "GIT_PREFIX",
+        "GIT_REPLACE_REF_BASE",
+        "GIT_SHALLOW_FILE",
+        "GIT_WORK_TREE",
+    }
+)
+
+
+def git_env() -> Dict[str, str]:
+    """Return a copy of os.environ in which git finds the repository from the folder it is given."""
+    return {k: v for k, v in os.environ.items() if k.upper() not in GIT_REPO_ENV}
+
 
 def force_rmtree(path: Path) -> None:
     """Windows-safe recursive directory removal handling read-only git pack/index files."""
@@ -32,6 +56,7 @@ def run_git(repo_path: Path, args: Sequence[str]) -> str:
     proc = subprocess.run(
         ["git", "-C", str(repo_path), *args],
         capture_output=True,
+        env=git_env(),
         text=True,
         encoding="utf-8",
         errors="replace",
@@ -42,7 +67,7 @@ def run_git(repo_path: Path, args: Sequence[str]) -> str:
 
 def read_blob(repo_path: Path, commit: str, rel: str) -> Optional[bytes]:
     """Return a file's raw bytes at a commit, or None when it does not exist there."""
-    proc = subprocess.run(["git", "-C", str(repo_path), "cat-file", "blob", f"{commit}:{rel}"], capture_output=True)
+    proc = subprocess.run(["git", "-C", str(repo_path), "cat-file", "blob", f"{commit}:{rel}"], capture_output=True, env=git_env())
     return proc.stdout if proc.returncode == 0 else None
 
 
@@ -114,6 +139,7 @@ def _ensure_commit_present(repo: Path, checkout_dir: Path, sha: str) -> None:
     probe = subprocess.run(
         ["git", "-C", str(checkout_dir), "cat-file", "-e", f"{sha}^{{commit}}"],
         capture_output=True,
+        env=git_env(),
         text=True,
     )
     if probe.returncode == 0:
@@ -122,6 +148,7 @@ def _ensure_commit_present(repo: Path, checkout_dir: Path, sha: str) -> None:
         ["git", "-C", str(checkout_dir), "fetch", "--quiet", "--no-tags", str(repo), sha],
         check=True,
         capture_output=True,
+        env=git_env(),
         text=True,
     )
 
@@ -132,17 +159,20 @@ def clone_isolated_repo(repo: Path, checkout_dir: Path, base_sha: str, head_sha:
         ["git", "clone", "--quiet", "--no-hardlinks", str(repo), str(checkout_dir)],
         check=True,
         capture_output=True,
+        env=git_env(),
         text=True,
     )
     orig_remote = subprocess.run(
         ["git", "-C", str(repo), "remote", "get-url", "origin"],
         capture_output=True,
+        env=git_env(),
         text=True,
     )
     if orig_remote.returncode == 0 and orig_remote.stdout.strip():
         subprocess.run(
             ["git", "-C", str(checkout_dir), "remote", "set-url", "origin", orig_remote.stdout.strip()],
             capture_output=True,
+            env=git_env(),
             text=True,
         )
     _ensure_commit_present(repo, checkout_dir, base_sha)
@@ -159,12 +189,14 @@ def checkout_clean(checkout_dir: Path, sha: str, remove_ignored: bool = False) -
         ["git", "-C", str(checkout_dir), "checkout", "--force", "--quiet", sha],
         check=True,
         capture_output=True,
+        env=git_env(),
         text=True,
     )
     subprocess.run(
         ["git", "-C", str(checkout_dir), "clean", "-ffdxq" if remove_ignored else "-fdq"],
         check=True,
         capture_output=True,
+        env=git_env(),
         text=True,
     )
 

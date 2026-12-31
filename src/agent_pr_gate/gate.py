@@ -46,6 +46,7 @@ from .git_ops import (
     count_diff_lines,
     extract_changed_source_lines,
     force_rmtree,
+    git_env,
     parse_name_status,
     run_command,
     read_blob,
@@ -161,9 +162,9 @@ def failure_category(result: ValidationResult) -> str:
 
 
 def build_secret_scrubbed_env() -> Dict[str, str]:
-    """Return a copy of os.environ with common secret variables stripped and deterministic seeds set."""
+    """Return a copy of os.environ without common secret variables or git's repository settings, with fixed seeds."""
     clean: Dict[str, str] = {}
-    for k, v in os.environ.items():
+    for k, v in git_env().items():
         upper = k.upper()
         if any(sub in upper for sub in SECRET_ENV_SUBSTRINGS):
             continue

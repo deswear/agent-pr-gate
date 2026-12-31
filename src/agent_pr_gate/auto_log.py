@@ -13,7 +13,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Sequence
 
-from .git_ops import run_command
+from .git_ops import git_env, run_command
 
 COOLDOWN_HOURS = 48.0
 MAX_REVERTS = 2
@@ -144,7 +144,12 @@ def revert_check(
     def git(*args: str) -> subprocess.CompletedProcess:
         identity = ["-c", "user.name=agent-pr-gate", "-c", "user.email=agent-pr-gate@localhost", "-c", "commit.gpgsign=false"]
         return subprocess.run(
-            ["git", "-C", str(checkout_dir), *identity, *args], capture_output=True, text=True, encoding="utf-8", errors="replace"
+            ["git", "-C", str(checkout_dir), *identity, *args],
+            capture_output=True,
+            env=git_env(),
+            text=True,
+            encoding="utf-8",
+            errors="replace",
         )
 
     if git("merge-base", "--is-ancestor", commit, tip).returncode != 0:
