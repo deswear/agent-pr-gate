@@ -138,6 +138,11 @@ def render_markdown_summary(result: ValidationResult) -> str:
     newly_skipped = result.checks.get("newly_skipped_tests")
     if newly_skipped:
         lines.append(f"- **Skipped now, but not before:** {_shown_names(newly_skipped)}")
+    no_longer_listed = result.checks.get("no_longer_listed_tests")
+    if no_longer_listed:
+        lines.append(f"- **Ran before, not in the test run any more:** {_shown_names(no_longer_listed)}")
+    if result.checks.get("test_names_known") is False:
+        lines.append("- **Tests that stopped running:** unknown, the test output does not name every test (`-v` in unittest or pytest does)")
 
     base_cmp = result.checks.get("base_vs_pr_flake")
     if isinstance(base_cmp, dict):

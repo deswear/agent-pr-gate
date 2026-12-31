@@ -52,6 +52,7 @@ from .git_ops import (
     read_blob,
     run_git,
 )
+from .listed_tests import compare_listed_tests
 from .mutation import run_mutation_check
 from .no_test import CONFIRMED, NEEDS_PERSON, NOT_APPLIED, TEST_POSSIBLE, judge_no_test, limit_problem
 from .patterns import (
@@ -293,19 +294,6 @@ def parse_failed_tests(output: str) -> Dict[str, Any]:
         "not_loaded": list(dict.fromkeys(not_loaded)),
         "complete": 0 < expected <= found,
     }
-
-
-def parse_skipped_tests(output: str) -> List[str]:
-    """Name the skipped and expected-to-fail tests in the verbose output (`-v`) of unittest or pytest."""
-    text = output or ""
-    names = [
-        where if where.endswith(f".{name}") else f"{where}.{name}"  # before Python 3.11 the brackets hold only the class
-        for name, where in re.findall(
-            r"^(\S+) \(([^)\n]+)\)(?:\n[^\n]*?)? \.\.\. (?:skipped\b|expected failure$)", text, re.M
-        )
-    ]
-    names += re.findall(r"^(\S+?::.+?) (?:SKIPPED|XFAIL)\b", text, re.M)
-    return list(dict.fromkeys(names))
 
 
 def count_static_test_defs(checkout_dir: Path) -> int:
@@ -982,10 +970,12 @@ def validate_pr(
                     "base_summary": base_summary,
                     "head_summary": head_summary,
                 }
-                was_skipped, now_skipped = parse_skipped_tests(base_full), parse_skipped_tests(full_out)
-                if len(was_skipped) == base_summary["skipped"] and len(now_skipped) == head_summary["skipped"]:
-                    # Informs only: equal counts can hide that one test started to run and another one stopped.
-                    checks["newly_skipped_tests"] = [name for name in now_skipped if name not in was_skipped]
+                # Informs only: equal counts can hide that one test started to run and another one stopped.
+                moved = {path_a: path_b for _status, path_a, path_b in changed if path_b and is_test_path(path_a)}
+                same_test = [(item["base_path"], item["before"], item["after"]) for item in renamed + rewritten]
+                names = compare_listed_tests(base_full, full_out, base_summary, head_summary, moved, same_test)
+                checks.update(names)
+                checks["test_names_known"] = len(names) == 2
                 if head_static_defs < base_static_defs:
                     reasons.append("test_count_regressed")
                 if base_rc == 0:
