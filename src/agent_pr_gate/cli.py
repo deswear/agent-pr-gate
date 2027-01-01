@@ -134,6 +134,9 @@ def render_markdown_summary(result: ValidationResult) -> str:
     flaky = result.checks.get("flaky_runs")
     if flaky is not None:
         lines.append(f"- **Test runs (`flaky_runs`):** `{flaky}` ({result.checks.get('failure_kind', '')})")
+    stopped = result.checks.get("tests_timed_out")
+    if stopped:
+        lines.append(f"- **Stopped by the time limit:** test run {stopped['run']} did not finish within {stopped['limit_s']} seconds")
 
     newly_skipped = result.checks.get("newly_skipped_tests")
     if newly_skipped:
