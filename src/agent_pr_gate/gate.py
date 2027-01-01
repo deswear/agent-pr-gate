@@ -41,6 +41,7 @@ from .expected_change import (
 )
 from .git_ops import (
     KEPT_OUTPUT,
+    TIMED_OUT_RC,
     checkout_clean,
     clone_isolated_repo,
     count_diff_lines,
@@ -51,6 +52,7 @@ from .git_ops import (
     run_command,
     read_blob,
     run_git,
+    timed_out_output,
 )
 from .listed_tests import compare_listed_tests
 from .mutation import run_mutation_check
@@ -787,7 +789,11 @@ def validate_pr(
         run_codes: List[int] = []
         last_out = full_out = ""
         for _ in range(max(1, flaky_runs)):
-            rc, full_out = run_command(test_cmd, checkout_dir, scrubbed_env, timeout_s=test_timeout_s, keep=NAMES_OUTPUT)
+            try:
+                rc, full_out = run_command(test_cmd, checkout_dir, scrubbed_env, timeout_s=test_timeout_s, keep=NAMES_OUTPUT)
+            except subprocess.TimeoutExpired as exc:
+                rc, full_out = TIMED_OUT_RC, timed_out_output(exc)
+                checks["tests_timed_out"] = {"run": len(run_codes) + 1, "limit_s": exc.timeout}
             out = full_out[-KEPT_OUTPUT:]
             run_codes.append(rc)
             last_out = out
@@ -806,9 +812,12 @@ def validate_pr(
                 try:
                     checkout_clean(checkout_dir, base_sha)
                     for _ in range(compare_n):
-                        b_rc_cmp, b_out_cmp = run_command(
-                            test_cmd, checkout_dir, scrubbed_env, timeout_s=test_timeout_s
-                        )
+                        try:
+                            b_rc_cmp, b_out_cmp = run_command(
+                                test_cmd, checkout_dir, scrubbed_env, timeout_s=test_timeout_s
+                            )
+                        except subprocess.TimeoutExpired as exc:
+                            b_rc_cmp, b_out_cmp = TIMED_OUT_RC, timed_out_output(exc)
                         base_codes.append(b_rc_cmp)
                         if b_rc_cmp != 0:
                             base_fail_out = b_out_cmp[-600:]

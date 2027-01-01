@@ -17,7 +17,7 @@ When coding agents open pull requests, standard CI only tells you whether existi
 | **Checks Changed With Code** | In languages other than Python: a check that was changed or removed in a PR that also changes code. A warning unless you pass `--block-changed-assertions` | `assertion_changed_with_code` |
 | **Data Age** | A result computed from old data. Only runs when you pass `--data-stamps` | `stale_data` |
 | **Locked Harness SHA-256** | Tampering with pre-committed test suites or runner configs against a locked hash manifest | `locked_harness_tampered`, `locked_hashes_not_on_base` |
-| **Multi-Run Flake & Base-vs-PR Diff** | Intermittent or deterministic failures across `flaky_runs` (default 3x), plus same-environment comparison against `base_ref` | `flaky_or_failing_test` (with `preexisting_base_flake_or_failure` vs `pr_introduced_regression_or_flake`) |
+| **Multi-Run Flake & Base-vs-PR Diff** | Intermittent or deterministic failures across `flaky_runs` (default 3x), including a test run that does not finish within `--test-timeout`, plus same-environment comparison against `base_ref` | `flaky_or_failing_test` (with `preexisting_base_flake_or_failure` vs `pr_introduced_regression_or_flake`) |
 | **Base Test Count Regression** | Runtime test-count drops (`load_tests` filtering, dynamic test skips) vs `base_ref` | `test_count_regressed`, `skipped_test_increased` |
 | **Python Changed-Line Coverage** | Modified/added executable Python lines not covered by tests (via stdlib `sys.settrace` + AST) | `changed_line_coverage_low` |
 | **Base-Revert Proof** | Tests that still pass even after reverting all changed source files back to `base_ref` | `base_revert_did_not_fail` |

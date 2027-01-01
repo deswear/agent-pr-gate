@@ -220,6 +220,16 @@ def split_command(cmd: Sequence[str] | str) -> List[str]:
 KEPT_OUTPUT = 4000
 
 
+# The exit code that `timeout` uses for a command it had to stop.
+TIMED_OUT_RC = 124
+
+
+def timed_out_output(exc: subprocess.TimeoutExpired) -> str:
+    """Return what a command printed before it was stopped, ending with a line that says it was stopped."""
+    parts = [part.decode("utf-8", "replace") if isinstance(part, bytes) else part or "" for part in (exc.stdout, exc.stderr)]
+    return "\n".join([*parts, f"Stopped: the test command did not finish within {exc.timeout} seconds."])[-KEPT_OUTPUT:]
+
+
 def run_command(
     cmd: Sequence[str] | str,
     cwd: Path,
