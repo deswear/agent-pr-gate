@@ -52,9 +52,12 @@ def force_rmtree(path: Path) -> None:
 
 
 def run_git(repo_path: Path, args: Sequence[str]) -> str:
-    """Run a git command inside repo_path and return stdout."""
+    """Run a git command inside repo_path and return stdout.
+
+    Git writes a path such as `dağıtım.yml` as `"da\\304\\237..."` by default, which then matches no path rule.
+    """
     proc = subprocess.run(
-        ["git", "-C", str(repo_path), *args],
+        ["git", "-c", "core.quotePath=false", "-C", str(repo_path), *args],
         capture_output=True,
         env=git_env(),
         text=True,
@@ -72,17 +75,14 @@ def read_blob(repo_path: Path, commit: str, rel: str) -> Optional[bytes]:
 
 
 def parse_name_status(raw: str) -> List[Tuple[str, str, Optional[str]]]:
-    """Parse `git diff --name-status` output into (status, path_a, path_b) tuples."""
+    """Parse `git diff --name-status -z` output into (status, path_a, path_b) tuples."""
     items: List[Tuple[str, str, Optional[str]]] = []
-    for line in raw.splitlines():
-        if not line.strip():
-            continue
-        parts = line.split("\t")
-        status = parts[0].strip()
-        if status.startswith(("R", "C")) and len(parts) >= 3:
-            items.append((status, normalize_rel_path(parts[1]), normalize_rel_path(parts[2])))
-        elif len(parts) >= 2:
-            items.append((status, normalize_rel_path(parts[1]), None))
+    fields = iter(raw.split("\0"))
+    for status in fields:
+        if status:
+            path_a = normalize_rel_path(next(fields))
+            path_b = normalize_rel_path(next(fields)) if status.startswith(("R", "C")) else None
+            items.append((status, path_a, path_b))
     return items
 
 
