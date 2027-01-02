@@ -482,7 +482,7 @@ def validate_pr(
         needs_failing_test = answer["needs_failing_test"]
         verify_base_revert = verify_base_revert or needs_failing_test  # the new test has to fail without the change
 
-    name_status_raw = run_git(repo, ["diff", "--name-status", base_sha, head_sha])
+    name_status_raw = run_git(repo, ["diff", "--name-status", "-z", base_sha, head_sha])
     changed = parse_name_status(name_status_raw)
     numstat_raw = run_git(repo, ["diff", "--numstat", base_sha, head_sha])
     total_diff_lines = count_diff_lines(numstat_raw)

@@ -166,7 +166,7 @@ def check_answer(repo: Path, request: Mapping[str, Any], base_sha: str, head_sha
     outside: List[str] = []
     if request["base_sha"] != base_sha:
         problems.append("request_base_mismatch")
-    changed = parse_name_status(run_git(repo, ["diff", "--name-status", source_sha, head_sha, "--"]))
+    changed = parse_name_status(run_git(repo, ["diff", "--name-status", "-z", source_sha, head_sha, "--"]))
     for _status, path_a, path_b in changed:
         outside.extend(p for p in (path_a, path_b) if p and not is_test_path(p))
     if outside and not request.get("checks_to_rewrite"):  # there the code itself may be the mistake
