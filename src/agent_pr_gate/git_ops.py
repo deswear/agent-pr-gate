@@ -6,8 +6,9 @@ import shlex
 import shutil
 import stat
 import subprocess
+import unicodedata
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, Iterator, List, Optional, Sequence, Tuple
 
 from .patterns import is_protected_path, is_test_path, normalize_rel_path
 
@@ -60,12 +61,36 @@ def run_git(repo_path: Path, args: Sequence[str]) -> str:
         ["git", "-c", "core.quotePath=false", "-C", str(repo_path), *args],
         capture_output=True,
         env=git_env(),
-        text=True,
-        encoding="utf-8",
-        errors="replace",
         check=True,
     )
-    return proc.stdout
+    return proc.stdout.decode("utf-8", errors="replace")  # text mode would turn a carriage return into a new line
+
+
+def has_unsafe_name(path: str) -> bool:
+    """Return True for a name that the path rules could read differently from git, such as one with a line break in it."""
+    return path != normalize_rel_path(path) or any(unicodedata.category(ch) in ("Cc", "Zl", "Zp") or ch == "\ufffd" for ch in path)
+
+
+def split_diff(diff: str) -> Iterator[Tuple[str, str]]:
+    """Yield (new path, line) for each line in the hunks of a diff, and for each "@@" line. The path is "" for a deleted file.
+
+    Changed text can look like a header, for example an added line "++ b/notes.md", so a header counts only outside a hunk.
+    """
+    path, in_hunk = "", False
+    for line in diff.split("\n"):
+        line = line.removesuffix("\r")
+        if line.startswith("diff --git "):
+            path, in_hunk = "", False
+        elif line.startswith("@@"):
+            yield path, line
+        elif in_hunk:
+            for part in line[1:].split("\r"):  # Python and JavaScript start a new line here too
+                yield path, line[:1] + part
+        elif line.startswith("+++ "):
+            target = line[4:].removesuffix("\t")
+            if target.startswith('"'):  # git quotes a name that has a quote in it
+                target = target[1:-1].replace('\\"', '"')
+            path, in_hunk = "" if target == "/dev/null" else target.removeprefix("b/"), True
 
 
 def read_blob(repo_path: Path, commit: str, rel: str) -> Optional[bytes]:
@@ -80,8 +105,8 @@ def parse_name_status(raw: str) -> List[Tuple[str, str, Optional[str]]]:
     fields = iter(raw.split("\0"))
     for status in fields:
         if status:
-            path_a = normalize_rel_path(next(fields))
-            path_b = normalize_rel_path(next(fields)) if status.startswith(("R", "C")) else None
+            path_a = next(fields)
+            path_b = next(fields) if status.startswith(("R", "C")) else None
             items.append((status, path_a, path_b))
     return items
 
@@ -108,29 +133,15 @@ def extract_changed_source_lines(
     """Map changed non-test, non-protected source files to their added/modified 1-based line numbers."""
     raw = run_git(repo, ["diff", "--unified=0", "--no-color", base_ref, head_ref])
     changed_by_file: Dict[str, List[int]] = {}
-    current_file = ""
     hunk_re = re.compile(r"^@@\s+-\d+(?:,\d+)?\s+\+(\d+)(?:,(\d+))?\s+@@")
-    for line in raw.splitlines():
-        if line.startswith("+++ "):
-            target = line[4:].strip()
-            if target == "/dev/null":
-                current_file = ""
-            else:
-                rel = normalize_rel_path(target[2:]) if target.startswith("b/") else normalize_rel_path(target)
-                current_file = (
-                    ""
-                    if (is_test_path(rel) or is_protected_path(rel, extra_protected_paths=extra_protected_paths))
-                    else rel
-                )
-            continue
-        if not current_file:
-            continue
+    for path, line in split_diff(raw):
         m = hunk_re.match(line)
-        if m:
-            start = int(m.group(1))
-            count = int(m.group(2)) if m.group(2) is not None else 1
-            if count > 0:
-                changed_by_file.setdefault(current_file, []).extend(range(start, start + count))
+        if not m or not path or is_test_path(path) or is_protected_path(path, extra_protected_paths=extra_protected_paths):
+            continue
+        start = int(m.group(1))
+        count = int(m.group(2)) if m.group(2) is not None else 1
+        if count > 0:
+            changed_by_file.setdefault(path, []).extend(range(start, start + count))
     return changed_by_file
 
 

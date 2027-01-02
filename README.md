@@ -11,6 +11,7 @@ When coding agents open pull requests, standard CI only tells you whether existi
 | Gate | What It Catches | Rejection Reason(s) |
 | --- | --- | --- |
 | **Protected Paths & Secret Guards** | Edits to workflows, governance files, lockfiles, deployment manifests, `.env*`, hardcoded API keys/tokens, or code that [sends or prints credentials](#code-that-takes-credentials) | `protected_path_modified`, `secret_detected`, `secret_access` |
+| **File Names** | A file name that a path rule could take for another file: one with a line break, another control character or a backslash in it, or a space at either end. The gate stops there and runs no code of the PR | `unsafe_file_name` |
 | **Scope & Diff Budget** | Source edits in `test_only` mode, edits outside `allowed_source_paths`, harness config edits, or oversized diffs | `source_code_touched_in_test_only`, `source_outside_allowlist`, `harness_config_modified`, `diff_too_large` |
 | **Anti-Gaming Test Diff Analysis** | Deleted tests, relaxed assertions, `@skip`/`xfail`/`test.only`, tautological assertions (`assert True`, `assertEqual(1, 1)`), missing companion tests | `test_deleted`, `assert_relaxed`, `tautological_test`, `missing_companion_test` |
 | **Edited Tests vs. Old Tests** | An edited Python test that catches fewer deliberate bugs than its old version, for example after its input got easier. A warning unless you [turn it on](#edited-tests) | `test_catches_less` |
