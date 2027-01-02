@@ -9,7 +9,7 @@ import re
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence
 
-from .git_ops import run_git
+from .git_ops import run_git, split_diff
 
 DOC_SUFFIXES = (".md", ".rst", ".txt", ".adoc")
 CI_FILES = re.compile(r"^(?:\.github/|\.gitlab/|\.gitlab-ci\.ya?ml$|\.circleci/)")
@@ -56,16 +56,8 @@ def find_secret_access(path: str, added: Sequence[str]) -> List[Dict[str, str]]:
 
 def _added_lines(diff: str) -> Dict[str, List[str]]:
     files: Dict[str, List[str]] = {}
-    path: Optional[str] = None
-    in_hunk = False
-    for line in diff.splitlines():
-        if line.startswith("diff --git "):
-            path, in_hunk = None, False
-        elif line.startswith("@@"):
-            in_hunk = True
-        elif not in_hunk and line.startswith("+++ "):
-            path = line[4:].strip().strip('"')[2:]
-        elif in_hunk and path and line.startswith("+"):
+    for path, line in split_diff(diff):
+        if path and line.startswith("+"):
             files.setdefault(path, []).append(line[1:])
     return files
 

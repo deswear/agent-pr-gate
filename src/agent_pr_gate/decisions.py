@@ -6,7 +6,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Set, Tuple
 
 from .companion import is_doc_path, needs_companion_test
-from .git_ops import read_blob, run_git
+from .git_ops import read_blob, run_git, split_diff
 from .patterns import JS_SUFFIXES, is_test_path, normalize_rel_path
 
 ACCEPTED = "accepted"
@@ -49,13 +49,8 @@ def _changed_lines(repo: Path, base_sha: str, head_sha: str, old: str, new: str)
     """Return a file's non-blank removed ("-") and added ("+") lines, stripped of indentation."""
     raw = run_git(repo, ["diff", "-M", "--unified=0", "--no-color", base_sha, head_sha, "--", *dict.fromkeys((old, new))])
     lines: Dict[str, List[str]] = {"-": [], "+": []}
-    in_hunk = False
-    for line in raw.splitlines():
-        if line.startswith("diff --git "):
-            in_hunk = False
-        elif line.startswith("@@"):
-            in_hunk = True
-        elif in_hunk and line[:1] in lines and line[1:].strip():
+    for _path, line in split_diff(raw):
+        if line[:1] in lines and line[1:].strip():
             lines[line[0]].append(line[1:].strip())
     return lines
 

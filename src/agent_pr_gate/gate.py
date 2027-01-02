@@ -47,7 +47,9 @@ from .git_ops import (
     extract_changed_source_lines,
     force_rmtree,
     git_env,
+    has_unsafe_name,
     parse_name_status,
+    split_diff,
     run_command,
     read_blob,
     run_git,
@@ -111,6 +113,7 @@ UNATTENDED_OPTIONS: Dict[str, Any] = {"block_weaker_tests": True}
 
 SECURITY_OR_SCOPE_REASONS = {
     "secret_access",
+    "unsafe_file_name",
     "secret_detected",
     "protected_path_modified",
     "harness_config_modified",
@@ -327,7 +330,6 @@ def analyze_diff(
     ]
     all_secret_patterns = list(SECRET_CONTENT_PATTERNS) + compiled_extra
 
-    current_file = ""
     removed_tests: List[str] = []
     added_tests: List[str] = []
     removed_asserts = 0
@@ -338,16 +340,7 @@ def analyze_diff(
     added_lines_in_tests = 0
     assert_lines: Dict[str, List[Counter]] = {}  # for each test file: removed and added
 
-    for line in diff_text.splitlines():
-        if line.startswith("+++ "):
-            target = line[4:].strip()
-            current_file = (
-                normalize_rel_path(target[2:]) if target.startswith("b/") else normalize_rel_path(target)
-            )
-            continue
-        if line.startswith("--- ") or line.startswith("diff --git") or line.startswith("@@"):
-            continue
-
+    for current_file, line in split_diff(diff_text):
         in_test = bool(current_file) and is_test_path(current_file)
         if line.startswith("+"):
             content = line[1:]
@@ -490,6 +483,12 @@ def validate_pr(
 
     checks["changed_files"] = [c[1] for c in changed]
     checks["total_diff_lines"] = total_diff_lines
+
+    unsafe_names = sorted({p for _status, a, b in changed for p in (a, b) if p and has_unsafe_name(p)})
+    if unsafe_names:
+        # Stop here: a path rule could take such a file for another one.
+        checks["unsafe_file_names"] = unsafe_names
+        return ValidationResult(approved=False, reasons=["unsafe_file_name"], checks=checks)
 
     secret_access = scan_commits(repo, base_sha, head_sha)
     if secret_access:
